@@ -3,11 +3,15 @@ import { apiTokensRouter } from "@/server/trpc/routers/api-tokens";
 import { authRouter } from "@/server/trpc/routers/auth";
 import { channelRouter } from "@/server/trpc/routers/channel";
 import { channelTagsRouter } from "@/server/trpc/routers/channel-tags";
+import { dearrowRouter } from "@/server/trpc/routers/dearrow";
 import { favoritesRouter } from "@/server/trpc/routers/favorites";
 import { feedRouter } from "@/server/trpc/routers/feed";
 import { historyRouter } from "@/server/trpc/routers/history";
 import { interactionsRouter } from "@/server/trpc/routers/interactions";
+import { kidsParentRouter, kidsRouter } from "@/server/trpc/routers/kids";
 import { liveRouter } from "@/server/trpc/routers/live";
+import { memosRouter } from "@/server/trpc/routers/memos";
+import { musicLibraryRouter, musicRouter } from "@/server/trpc/routers/music";
 import { playlistsRouter } from "@/server/trpc/routers/playlists";
 import { queueRouter } from "@/server/trpc/routers/queue";
 import { remoteRouter } from "@/server/trpc/routers/remote";
@@ -27,10 +31,12 @@ export const appRouter = router({
   auth: authRouter,
   channel: channelRouter,
   channelTags: channelTagsRouter,
+  dearrow: dearrowRouter,
   favorites: favoritesRouter,
   feed: feedRouter,
   history: historyRouter,
   interactions: interactionsRouter,
+  memos: memosRouter,
   playlists: playlistsRouter,
   queue: queueRouter,
   remote: remoteRouter,
@@ -44,6 +50,10 @@ export const appRouter = router({
   takeout: takeoutRouter,
   taste: tasteRouter,
   live: liveRouter,
+  kids: kidsRouter,
+  kidsParent: kidsParentRouter,
+  music: musicRouter,
+  musicLibrary: musicLibraryRouter,
   video: videoRouter,
 });
 

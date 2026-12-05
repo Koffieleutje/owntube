@@ -55,7 +55,7 @@ function rethrow(error: unknown): never {
   throw error;
 }
 
-async function call<T>(work: () => Promise<T>): Promise<T> {
+export async function call<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -86,6 +86,12 @@ function throwIfUnplayable(d: GatewayVideoDetail): void {
     case "bot-check":
       throw new UpstreamUnavailableError(
         "YouTube is checking OwnTube for bots right now. Try again in a while.",
+      );
+    // YouTube refusing this client for now (rate limit, "try again later",
+    // a PO token), not a verdict on the video: the gateway does not keep it.
+    case "unplayable":
+      throw new UpstreamUnavailableError(
+        `YouTube is refusing OwnTube right now. Try again in a while. (${u.reason})`,
       );
     default:
       throw new UpstreamVideoUnavailableError(u.reason, d.videoId);

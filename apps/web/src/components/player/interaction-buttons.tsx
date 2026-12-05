@@ -4,7 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { ShareDialog } from "@/components/player/share-dialog";
 import { useActionToast } from "@/components/videos/action-toast";
 import { useVideoActions } from "@/components/videos/use-video-actions";
-import { ShareIcon, XIcon } from "@/components/videos/video-action-icons";
+import {
+  MemoIcon,
+  ShareIcon,
+  XIcon,
+} from "@/components/videos/video-action-icons";
 import {
   isVideoActionActive,
   VideoActionGlyph,
@@ -17,6 +21,7 @@ import {
 } from "@/components/videos/video-actions-menu";
 import { saveMembershipLabel } from "@/lib/save-membership";
 import { cn } from "@/lib/utils";
+import { useMemoComposerStore } from "@/stores/memo-composer-store";
 import { trpc } from "@/trpc/react";
 
 type InteractionButtonsProps = {
@@ -124,6 +129,9 @@ export function InteractionButtons({
     actions.playlistName,
   );
   const { showToast } = useActionToast();
+  const openMemo = useMemoComposerStore((s) => s.open);
+  const closeMemo = useMemoComposerStore((s) => s.close);
+  const memoOpen = useMemoComposerStore((s) => s.composingVideoId === videoId);
   const onSaveMainPress = () => {
     if (membership.active) {
       setSaveMenuOpen((o) => !o);
@@ -202,6 +210,34 @@ export function InteractionButtons({
         ) : null}
       </div>
       {toggle("queue")}
+      {isAuthenticated ? (
+        <button
+          type="button"
+          className={cn(pillBase, "rounded-full px-3", pillTone(memoOpen))}
+          title={memoOpen ? "Close memo" : "Add memo"}
+          aria-label={memoOpen ? "Close memo" : "Add memo"}
+          aria-pressed={memoOpen}
+          // Keep the focus in the memo being typed: the click itself closes
+          // it (and leaving the editor saves what was typed).
+          onPointerDown={(e) => {
+            if (memoOpen) e.preventDefault();
+          }}
+          onClick={() => {
+            if (!memoOpen) {
+              openMemo(videoId);
+              return;
+            }
+            // Leaving the editor saves what was typed and closes the card;
+            // close it as well when the editor didn't have the focus.
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
+            closeMemo();
+          }}
+        >
+          <MemoIcon />
+        </button>
+      ) : null}
       <ShareDialog
         videoId={videoId}
         open={shareOpen}

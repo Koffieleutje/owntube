@@ -6,6 +6,7 @@ import {
   type SetStateAction,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -22,9 +23,9 @@ import {
 } from "@/components/player/player-recovery";
 import type { SponsorBlockChromeProps } from "@/components/player/player-types";
 import {
+  playFromQueue,
   readWatchQueue,
   type WatchQueueItem,
-  writeWatchQueue,
 } from "@/components/player/watch-queue";
 import { useWatchCinema } from "@/components/watch/watch-cinema-context";
 import {
@@ -46,8 +47,8 @@ import {
 import type { SponsorBlockPrefs } from "@/lib/sponsorblock-prefs";
 import { cn } from "@/lib/utils";
 import type { VideoChapter } from "@/lib/video-chapters";
-import { videoIdFromWatchHref } from "@/lib/yt-routes";
-import type { VideoStoryboard } from "@/server/catalog/types";
+import { watchHref } from "@/lib/yt-routes";
+import type { VideoHeatmap, VideoStoryboard } from "@/server/catalog/types";
 import { trpc } from "@/trpc/react";
 
 export type { VideoPlayerPayload };
@@ -63,6 +64,8 @@ export type VideoPlayerProps = {
   startAtSeconds?: number;
   durationSeconds?: number;
   storyboard?: VideoStoryboard;
+  /** YouTube's "Most replayed" graph, drawn over the seek bar (VOD only). */
+  heatmap?: VideoHeatmap;
   /** Low-quality stream for timeline scrub (falls back to main stream). */
   scrubPreviewStreamSrc?: string;
   miniMode?: boolean;
@@ -92,6 +95,11 @@ export type VideoPlayerProps = {
   /** Server-side "Autoplay next" (user settings); undefined when signed out. */
   autoplayNextDefault?: boolean;
   /**
+   * What plays next, instead of the watch queue (Kids mode: YouTube Kids'
+   * own suggestion). Playing it leaves the queue alone.
+   */
+  upNext?: { href: string; title: string } | null;
+  /**
    * External cinema control. The persistent player is hosted outside
    * WatchCinemaProvider, so the watch page bridges its cinema state through
    * here; falls back to the provider/local state when absent.
@@ -120,6 +128,7 @@ export function VideoPlayer({
   startAtSeconds,
   durationSeconds,
   storyboard,
+  heatmap,
   scrubPreviewStreamSrc,
   miniMode = false,
   shortsMode = false,
@@ -133,6 +142,7 @@ export function VideoPlayer({
   miniStartPaused = false,
   autoplayOnWatch = false,
   autoplayNextDefault,
+  upNext,
   cinema,
   sponsorBlockPrefs: sponsorBlockPrefsProp,
   isLive = false,
@@ -239,7 +249,20 @@ export function VideoPlayer({
   const [queue, setQueue] = useState<WatchQueueItem[]>([]);
   const [autoplayNext, setAutoplayNext] = useState(autoplayNextDefault ?? true);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
-  const nextUp = queue[0] ?? null;
+  const nextUp = upNext !== undefined ? upNext : (queue[0] ?? null);
+  // With its own next video, the player shows that and not the watch queue.
+  const shownQueue = useMemo(
+    () => (upNext !== undefined ? (upNext ? [upNext] : []) : queue),
+    [upNext, queue],
+  );
+  const playNext = useCallback(
+    (item: { href: string; title: string }) => {
+      if (upNext !== undefined) router.push(item.href);
+      else
+        playFromQueue(item, { href: watchHref(videoId), title }, router.push);
+    },
+    [upNext, router, videoId, title],
+  );
 
   useEffect(() => {
     const load = () => setQueue(readWatchQueue());
@@ -294,15 +317,7 @@ export function VideoPlayer({
   useEffect(() => {
     if (nextCountdown == null) return;
     if (nextCountdown <= 0) {
-      if (nextUp && autoplayNext) {
-        writeWatchQueue(queue.slice(1));
-        window.dispatchEvent(
-          new CustomEvent("ot:queue-consume", {
-            detail: { videoId: videoIdFromWatchHref(nextUp.href) ?? undefined },
-          }),
-        );
-        router.push(nextUp.href);
-      }
+      if (nextUp && autoplayNext) playNext(nextUp);
       setNextCountdown(null);
       return;
     }
@@ -311,7 +326,7 @@ export function VideoPlayer({
       1000,
     );
     return () => window.clearTimeout(t);
-  }, [nextCountdown, nextUp, autoplayNext, router, queue]);
+  }, [nextCountdown, nextUp, autoplayNext, playNext]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -363,15 +378,8 @@ export function VideoPlayer({
   }, [active.src, onEndedExternal, shortsMode, videoId]);
 
   const playNextNow = useCallback(() => {
-    if (!nextUp) return;
-    writeWatchQueue(queue.slice(1));
-    window.dispatchEvent(
-      new CustomEvent("ot:queue-consume", {
-        detail: { videoId: videoIdFromWatchHref(nextUp.href) ?? undefined },
-      }),
-    );
-    router.push(nextUp.href);
-  }, [nextUp, router, queue]);
+    if (nextUp) playNext(nextUp);
+  }, [nextUp, playNext]);
 
   const handleVideoEnded = useCallback(() => {
     if (shortsMode) {
@@ -427,7 +435,7 @@ export function VideoPlayer({
             onPlaybackError={handlePlaybackError}
             onEnded={handleVideoEnded}
             nextUp={nextUp}
-            queue={queue}
+            queue={shownQueue}
             autoplayNext={autoplayNext}
             onToggleAutoplayNext={toggleAutoplayNext}
             onPlayNext={playNextNow}
@@ -442,6 +450,7 @@ export function VideoPlayer({
           />
         ) : (
           <HlsVodBlock
+            heatmap={heatmap}
             {...sponsorChromeProps}
             captions={captions}
             reactKey={active.src}
@@ -461,7 +470,7 @@ export function VideoPlayer({
             onPlaybackError={handlePlaybackError}
             onEnded={handleVideoEnded}
             nextUp={nextUp}
-            queue={queue}
+            queue={shownQueue}
             autoplayNext={autoplayNext}
             onToggleAutoplayNext={toggleAutoplayNext}
             onPlayNext={playNextNow}

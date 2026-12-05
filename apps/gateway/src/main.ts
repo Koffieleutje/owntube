@@ -2,7 +2,10 @@ import { serve } from "@hono/node-server";
 import { Catalog } from "@owntube/youtube/catalog";
 import { WEB } from "@owntube/youtube/clients";
 import { createEgress } from "@owntube/youtube/egress";
-import { BrowserPoTokenMinter } from "@owntube/youtube/potoken";
+import { KidsCatalog } from "@owntube/youtube/kids";
+import { MusicCatalog } from "@owntube/youtube/music";
+import { quietParserErrors } from "@owntube/youtube/parser-errors";
+import { PoTokenMinter } from "@owntube/youtube/potoken";
 import { SessionPool } from "@owntube/youtube/session";
 import { YouTube } from "@owntube/youtube/youtube";
 import { sqliteCacheStore } from "./api/store.ts";
@@ -20,27 +23,33 @@ const egress = createEgress({
 const sourceAddress = { auto: undefined, ipv4: "0.0.0.0", ipv6: "::" }[
   config.egressFamily
 ];
+const log = (line: string) =>
+  process.stderr.write(`${new Date().toISOString()} ${line}\n`);
+quietParserErrors(log);
+const poTokens = config.poTokens
+  ? new PoTokenMinter({
+      fetch: egress.fetch(sourceAddress),
+      userAgent: WEB.userAgent.replace(",gzip(gfe)", ""),
+      log,
+    })
+  : undefined;
 const youtube = new YouTube(
   new SessionPool({
     egress,
     addresses: { next: () => sourceAddress, flag: () => {} },
   }),
+  { ...(poTokens ? { poTokens } : {}), log },
 );
 const catalog = new Catalog({
   yt: () => youtube.innertube(),
   // Our own identities (VISIONOS, WEB for what it refuses); a bot check counts against the session.
   player: (videoId) => youtube.playable(videoId),
 });
-const poTokens = config.poBrowser
-  ? new BrowserPoTokenMinter({
-      executablePath: config.poBrowser,
-      fetch: egress.fetch(sourceAddress),
-      userAgent: WEB.userAgent,
-    })
-  : undefined;
+const music = new MusicCatalog({ yt: () => youtube.innertube() });
+const kids = new KidsCatalog({ yt: () => youtube.innertube() });
 const sessions = new PlaybackSessions({
   ...(poTokens ? { poTokens } : {}),
-  log: (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
+  log,
   preferSabr: config.transport === "sabr",
   progressiveStore: diskProgressiveStore(`${config.cacheDir}/progressive`),
   youtube,
@@ -50,6 +59,8 @@ const metadataStore = sqliteCacheStore(`${config.cacheDir}/metadata.sqlite`);
 const app = createApp({
   sessions,
   catalog,
+  music,
+  kids,
   metadataStore,
   signingKey: config.signingKey,
   images: { cacheDir: imageCacheDir, fetch: egress.fetch(sourceAddress) },

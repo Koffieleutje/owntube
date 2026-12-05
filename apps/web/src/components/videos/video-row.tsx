@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CardSwipeLayer } from "@/components/videos/card-swipe-layer";
+import { DeArrowTitle } from "@/components/videos/dearrow-context";
 import { XIcon } from "@/components/videos/video-action-icons";
 import type { VideoActionSurface } from "@/components/videos/video-action-registry";
 import { VideoActionsMenu } from "@/components/videos/video-actions-menu";
@@ -23,6 +24,8 @@ type VideoRowProps = {
   durationSeconds?: number;
   /** Extra byline content after the channel (dot-separated). */
   meta?: ReactNode;
+  /** Content under the byline, in the text column (e.g. the video's memos). */
+  details?: ReactNode;
   /**
    * Leading slot content (position number, time of day). When `dragHandle` is
    * also given, the handle swaps in on hover, YouTube-playlist-style.
@@ -70,6 +73,7 @@ export function VideoRow({
   thumbnailUrl,
   durationSeconds,
   meta,
+  details,
   leading,
   dragHandle,
   onRemove,
@@ -82,7 +86,9 @@ export function VideoRow({
   const target = watchHref(videoId);
 
   const row = (
-    <div className="group flex flex-col gap-2 rounded-[var(--radius-card)] p-2 transition hover:bg-[hsl(var(--muted)_/_0.45)] sm:flex-row sm:items-center sm:gap-3">
+    // Phones stack thumb over text: a clear gap to the next row (mb), so a
+    // title and memos don't read as belonging to the thumbnail below.
+    <div className="group flex flex-col gap-2 rounded-[var(--radius-card)] p-2 transition hover:bg-[hsl(var(--muted)_/_0.45)] max-sm:mb-5 sm:flex-row sm:items-center sm:gap-3">
       {/* Desktop leading slot (position ⇄ drag handle); on phones it joins
           the title line below, so nothing sits beside the stacked thumb. */}
       {leading || dragHandle ? (
@@ -162,7 +168,7 @@ export function VideoRow({
             className="mt-1 block min-w-0 flex-1"
           >
             <p className="m-0 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight transition group-hover:text-[hsl(var(--primary))]">
-              {title}
+              <DeArrowTitle videoId={videoId} title={title} />
             </p>
           </Link>
           <div className="flex shrink-0 items-center gap-0.5">
@@ -219,6 +225,7 @@ export function VideoRow({
             </>
           ) : null}
         </p>
+        {details}
       </div>
     </div>
   );

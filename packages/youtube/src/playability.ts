@@ -13,6 +13,19 @@ export type Unplayable =
   | { kind: "unavailable"; reason: string } // removed, private, geo-blocked, …
   | { kind: "unplayable"; reason: string }; // the client is refused (e.g. needs a PO token)
 
+/**
+ * An answer about the asking session rather than the video: a bot check, or
+ * YouTube's rate-limit "try again later". Enough of them in a row and the
+ * session is replaced.
+ */
+export function refusesSession(u: Unplayable | null): boolean {
+  if (!u) return false;
+  return (
+    u.kind === "bot-check" ||
+    (u.kind === "unplayable" && /try again later/i.test(u.reason))
+  );
+}
+
 export interface PlayabilityStatus {
   status?: string;
   reason?: string;
@@ -56,5 +69,8 @@ export function classifyPlayability(
     return { kind: "login-required", reason };
   }
   if (status === "UNPLAYABLE") return { kind: "unplayable", reason };
+  // YouTube's rate-limit answer, sent for any video while it refuses this
+  // client; it can come with status ERROR, which otherwise reads as removed.
+  if (/try again later/i.test(reason)) return { kind: "unplayable", reason };
   return { kind: "unavailable", reason };
 }

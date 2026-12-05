@@ -3,17 +3,23 @@
     "name": "OwnTube",
     "slug": "owntube-ios",
     "scheme": "owntube",
-    "platforms": ["ios"],
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "backgroundColor": "#111216",
     "ios": {
-      "bundleIdentifier": "com.mdbraber.owntube",
+      "bundleIdentifier": "org.owntube.app",
       "supportsTablet": true,
       "infoPlist": {
-        "UIBackgroundModes": ["audio"],
-        "ITSAppUsesNonExemptEncryption": false
+        "UIBackgroundModes": [
+          "audio"
+        ],
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIViewControllerBasedStatusBarAppearance": false
       }
     },
     "plugins": [
@@ -25,7 +31,9 @@
           "supportsPictureInPicture": true
         }
       ],
-      ["expo-status-bar"],
+      [
+        "expo-status-bar"
+      ],
       [
         "expo-build-properties",
         {
@@ -39,6 +47,45 @@
       "expo-secure-store",
       "expo-image",
       "expo-quick-actions"
-    ]
+    ],
+    "android": {
+      "package": "org.owntube.app",
+      "icon": "./assets/icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-foreground.png",
+        "backgroundColor": "#111216"
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "scheme": "https",
+              "host": "www.youtube.com"
+            },
+            {
+              "scheme": "https",
+              "host": "youtube.com"
+            },
+            {
+              "scheme": "https",
+              "host": "m.youtube.com"
+            },
+            {
+              "scheme": "https",
+              "host": "music.youtube.com"
+            },
+            {
+              "scheme": "https",
+              "host": "youtu.be"
+            }
+          ]
+        }
+      ]
+    }
   }
 }

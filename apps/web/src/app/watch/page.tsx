@@ -11,16 +11,19 @@ import { InteractionButtons } from "@/components/player/interaction-buttons";
 import { WatchChannelTags } from "@/components/player/watch-channel-tags";
 import { WatchTracker } from "@/components/player/watch-tracker";
 import { ChannelAvatarCircle } from "@/components/videos/channel-avatar-circle";
+import { DeArrowTitle } from "@/components/videos/dearrow-context";
 import { VideoCardCompact } from "@/components/videos/video-card";
 import { WatchAgeRestricted } from "@/components/watch/watch-age-restricted";
 import { WatchChaptersSection } from "@/components/watch/watch-chapters-section";
 import { WatchCinemaProvider } from "@/components/watch/watch-cinema-context";
 import { WatchCommentsSection } from "@/components/watch/watch-comments-section";
-import { WatchContentTabs } from "@/components/watch/watch-content-tabs";
 import { WatchDescription } from "@/components/watch/watch-description";
 import { WatchHashStartTime } from "@/components/watch/watch-hash-start-time";
+import { WatchLyricsBox } from "@/components/watch/watch-lyrics";
+import { WatchMemos } from "@/components/watch/watch-memos";
 import { WatchPageGrid } from "@/components/watch/watch-page-grid";
 import { WatchPlayerMount } from "@/components/watch/watch-player-mount";
+import { WatchQueuePanel } from "@/components/watch/watch-queue-panel";
 import { WatchUpcomingLive } from "@/components/watch/watch-upcoming-live";
 import { WatchVideoUnavailable } from "@/components/watch/watch-video-unavailable";
 import { pickDefaultCaptionIndex } from "@/lib/caption-default";
@@ -259,8 +262,7 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
       });
   }
 
-  // Chapters + related are shared between the sidebar (normal mode) and the
-  // cinema-mode tabs; each is mounted in exactly one place at a time.
+  // Sidebar content, in both normal and cinema mode: queue, chapters, related.
   const chaptersNode =
     detail && !isLive ? (
       <WatchChaptersSection
@@ -316,69 +318,71 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
           <WatchHashStartTime videoId={videoId} />
         ) : null}
         <WatchPageGrid
+          player={
+            isUpcoming ? (
+              <WatchUpcomingLive
+                title={pageTitle}
+                message={upcomingMessage}
+                premiereTimestamp={upcomingLive?.premiereTimestamp}
+                publishedText={detail?.publishedText}
+              />
+            ) : ageRestricted ? (
+              <WatchAgeRestricted
+                title={pageTitle}
+                message={ageRestricted.message}
+              />
+            ) : unavailable ? (
+              <WatchVideoUnavailable
+                title={pageTitle}
+                message={unavailable.reason}
+              />
+            ) : videoPayload && detail ? (
+              <WatchPlayerMount
+                key={detail.videoId}
+                isAuthed={isAuthed}
+                nativeApp={isNativeAppUserAgent(h.get("user-agent"))}
+                nativePanel={nativePanel !== null}
+                channelName={detail.channelName}
+                videoId={detail.videoId}
+                payload={videoPayload}
+                captions={videoCaptions}
+                title={detail.title}
+                poster={poster ?? undefined}
+                chapters={chapters}
+                heatmap={isLive ? undefined : detail.heatmap}
+                startAtSeconds={effectiveStartAtSeconds}
+                isLive={isLive}
+                defaultPlaybackQuality={
+                  userSettings?.defaultPlaybackQuality ?? "1080p"
+                }
+                fullscreenAutoBestQuality={
+                  userSettings?.fullscreenAutoBestQuality ?? false
+                }
+                autoplayOnWatch={
+                  (userSettings?.autoplayOnWatch ?? true) && !videoWatched
+                }
+                autoplayNextDefault={userSettings?.autoplayNext}
+                sponsorBlockPrefs={
+                  userSettings && !isLive
+                    ? sponsorBlockPrefsFromAppSettings(userSettings)
+                    : undefined
+                }
+                durationSeconds={detail.durationSeconds}
+                storyboard={isLive ? undefined : detail.storyboard}
+                scrubPreviewStreamSrc={scrubPreviewStreamSrc}
+              />
+            ) : (
+              <div className="rounded-xl border bg-[hsl(var(--muted))] p-6 text-sm text-[hsl(var(--muted-foreground))]">
+                No playable stream is available for this video.
+              </div>
+            )
+          }
           primary={
             <>
-              {isUpcoming ? (
-                <WatchUpcomingLive
-                  title={pageTitle}
-                  message={upcomingMessage}
-                  premiereTimestamp={upcomingLive?.premiereTimestamp}
-                  publishedText={detail?.publishedText}
-                />
-              ) : ageRestricted ? (
-                <WatchAgeRestricted
-                  title={pageTitle}
-                  message={ageRestricted.message}
-                />
-              ) : unavailable ? (
-                <WatchVideoUnavailable
-                  title={pageTitle}
-                  message={unavailable.reason}
-                />
-              ) : videoPayload && detail ? (
-                <WatchPlayerMount
-                  key={detail.videoId}
-                  isAuthed={isAuthed}
-                  nativeApp={isNativeAppUserAgent(h.get("user-agent"))}
-                  nativePanel={nativePanel !== null}
-                  channelName={detail.channelName}
-                  videoId={detail.videoId}
-                  payload={videoPayload}
-                  captions={videoCaptions}
-                  title={detail.title}
-                  poster={poster ?? undefined}
-                  chapters={chapters}
-                  startAtSeconds={effectiveStartAtSeconds}
-                  isLive={isLive}
-                  defaultPlaybackQuality={
-                    userSettings?.defaultPlaybackQuality ?? "1080p"
-                  }
-                  fullscreenAutoBestQuality={
-                    userSettings?.fullscreenAutoBestQuality ?? false
-                  }
-                  autoplayOnWatch={
-                    (userSettings?.autoplayOnWatch ?? true) && !videoWatched
-                  }
-                  autoplayNextDefault={userSettings?.autoplayNext}
-                  sponsorBlockPrefs={
-                    userSettings && !isLive
-                      ? sponsorBlockPrefsFromAppSettings(userSettings)
-                      : undefined
-                  }
-                  durationSeconds={detail.durationSeconds}
-                  storyboard={isLive ? undefined : detail.storyboard}
-                  scrubPreviewStreamSrc={scrubPreviewStreamSrc}
-                />
-              ) : (
-                <div className="rounded-xl border bg-[hsl(var(--muted))] p-6 text-sm text-[hsl(var(--muted-foreground))]">
-                  No playable stream is available for this video.
-                </div>
-              )}
-
               <div className="space-y-3">
                 <div className="space-y-1">
                   <h1 className="ot-video-card-title m-0 text-2xl font-extrabold leading-8 tracking-tight text-[hsl(var(--foreground))] sm:text-3xl sm:leading-9">
-                    {pageTitle}
+                    <DeArrowTitle videoId={videoId} title={pageTitle} />
                   </h1>
                   <p className="m-0 flex flex-wrap items-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
                     {isLive ? (
@@ -468,6 +472,14 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
                   <p className="text-sm text-amber-600">{detail.warning}</p>
                 ) : null}
               </div>
+              {isAuthed && detail ? (
+                <WatchMemos
+                  videoId={detail.videoId}
+                  channelId={detail.channelId}
+                  videoTitle={detail.title}
+                  channelName={detail.channelName ?? undefined}
+                />
+              ) : null}
               {isAuthed && detail && !isUpcoming ? (
                 <WatchTracker
                   videoId={detail.videoId}
@@ -480,26 +492,18 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
               ) : null}
 
               {detail ? (
-                <WatchContentTabs
-                  relatedLabel={
-                    sidebarFromFeedFallback
-                      ? "From your feed"
-                      : sidebarVideos.length > 0
-                        ? "Related"
-                        : "More to watch"
-                  }
-                  description={
-                    <WatchDescription
-                      videoId={detail.videoId}
-                      description={detail.description}
-                      viewsLabel={viewsLabel}
-                      publishedLabel={publishedLabel}
-                    />
-                  }
-                  comments={<WatchCommentsSection videoId={detail.videoId} />}
-                  chapters={chaptersNode ?? undefined}
-                  related={relatedNode}
-                />
+                <>
+                  <WatchDescription
+                    videoId={detail.videoId}
+                    description={detail.description}
+                    viewsLabel={viewsLabel}
+                    publishedLabel={publishedLabel}
+                  />
+                  {detail.category === "Music" ? (
+                    <WatchLyricsBox videoId={detail.videoId} />
+                  ) : null}
+                  <WatchCommentsSection videoId={detail.videoId} />
+                </>
               ) : null}
             </>
           }
@@ -508,6 +512,15 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
               chaptersNode
             ) : (
               <>
+                {isAuthed && detail ? (
+                  <WatchQueuePanel
+                    current={{
+                      videoId: detail.videoId,
+                      title: detail.title,
+                      channelName: detail.channelName,
+                    }}
+                  />
+                ) : null}
                 {chaptersNode}
                 <h2 className="text-lg font-bold tracking-tight">
                   {sidebarFromFeedFallback

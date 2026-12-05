@@ -16,6 +16,7 @@ import {
   HOME_BLOCK_LAYOUTS,
   HOME_BLOCK_TYPES,
   migrateHomeBlockLayout,
+  YT_PLAYLIST_ID,
 } from "@/lib/home-blocks";
 import {
   DEFAULT_QUICK_ACTIONS,
@@ -130,6 +131,14 @@ export const appSettingsSchema = z.object({
   hideShortsInSubscriptions: z.boolean().default(true),
   /** Start watch page with cinema mode enabled. */
   defaultCinemaMode: z.boolean().default(false),
+  /**
+   * Start each episode description in the playlist, queue and saved podcast
+   * feeds with the memos on that video. Off: memos are private notes, and a
+   * feed reaches a podcast app.
+   */
+  includeMemosInFeeds: z.boolean().default(false),
+  /** Show each video's memos under it on a playlist's page. */
+  showMemosInPlaylists: z.boolean().default(false),
   /** Keep a mini player when leaving watch page. */
   enableMiniPlayer: z.boolean().default(true),
   /** Start playing automatically when the watch page opens. */
@@ -185,6 +194,8 @@ export const appSettingsSchema = z.object({
   sponsorBlockCategories: z
     .array(sponsorBlockCategorySchema)
     .default(DEFAULT_SPONSORBLOCK_CATEGORIES),
+  /** Show DeArrow's community titles instead of the uploader's. */
+  deArrowEnabled: z.boolean().default(false),
   /** Enable mobile swipe gestures on Home/Explore/Subscriptions cards. */
   enableSwipeGestures: z.boolean().default(true),
   /** Action mapping for a swipe left / right (one action per direction). */
@@ -225,7 +236,9 @@ export const appSettingsSchema = z.object({
           id: z.string().min(1).max(64),
           type: z.enum(HOME_BLOCK_TYPES),
           playlistId: z.number().int().positive().optional(),
-          /** Heading override (tag blocks). */
+          /** A YouTube playlist instead of a local one (type "playlist"). */
+          ytPlaylistId: z.string().regex(YT_PLAYLIST_ID).optional(),
+          /** Heading override (tag and playlist blocks). */
           title: z.string().trim().max(60).optional(),
           limit: z.number().int().min(1).max(24).default(8),
           rows: z.number().int().min(1).max(8).default(2),
@@ -314,6 +327,8 @@ const defaultSettings: AppSettings = {
   tasteKeywords: [],
   hideShortsInSubscriptions: true,
   defaultCinemaMode: false,
+  includeMemosInFeeds: false,
+  showMemosInPlaylists: false,
   enableMiniPlayer: true,
   autoplayOnWatch: true,
   autoplayNext: true,
@@ -327,6 +342,7 @@ const defaultSettings: AppSettings = {
   sponsorBlockEnabled: true,
   sponsorBlockAutoSkip: true,
   sponsorBlockCategories: DEFAULT_SPONSORBLOCK_CATEGORIES,
+  deArrowEnabled: false,
   enableSwipeGestures: true,
   swipeGestures: {
     left: "ignore",

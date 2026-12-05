@@ -18,21 +18,28 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Linking,
+  Platform,
+  Pressable,
   Share,
   StyleSheet,
   useColorScheme,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WebView from "react-native-webview";
 import type {
+  AndroidWebViewProps,
   IOSWebViewProps,
   ShouldStartLoadRequest,
   WebViewMessageEvent,
   WebViewNavigation,
 } from "react-native-webview/lib/WebViewTypes";
+import { Sym } from "@/components/sym";
 import { SERVER_ORIGIN, USER_AGENT_TOKEN, webUrl } from "@/lib/config";
 import { onPairingApproved, syncSession } from "@/lib/session";
+import { ACCENT } from "@/lib/theme";
 import {
   type OpenVideo,
   openVideo,
@@ -47,7 +54,10 @@ import { setWatchQueue } from "../../modules/widget-bridge";
  * is iOS only, so take the iOS props.
  */
 const IOSWebView = WebView as unknown as ComponentType<
-  IOSWebViewProps & { ref?: Ref<WebView> }
+  IOSWebViewProps &
+    Pick<AndroidWebViewProps, "setSupportMultipleWindows"> & {
+      ref?: Ref<WebView>;
+    }
 >;
 
 /**
@@ -226,6 +236,8 @@ export function WebPageView({
       // iOS reclaims a background WebView's content process under memory
       // pressure, leaving a blank page; load it again.
       onContentProcessDidTerminate={() => ref.current?.reload()}
+      // Android: links meant for a new window open here (or in the browser).
+      setSupportMultipleWindows={false}
       webviewDebuggingEnabled={__DEV__}
     />
   );
@@ -244,6 +256,12 @@ type Props = {
   path: string;
   /** Navigation bar title until the page reports its own. */
   title: string;
+  /**
+   * A tab's first screen, YouTube-style: no navigation bar (the tab bar
+   * names it, and there's nothing to go back to). The page starts below the
+   * status bar.
+   */
+  bare?: boolean;
 };
 
 /**
@@ -253,14 +271,16 @@ type Props = {
  *   `isNewNativePage`), so Back, the edge swipe and Back's long-press history
  *   are native, and a page is found as it was left. Changes within a page
  *   (tabs, filters) stay on its screen.
- * - A video opens the player panel over the tab instead (nothing is added to
- *   Back); swiping the panel down leaves it playing in the mini player.
+ * - A video opens the player over the tab instead (nothing is added to
+ *   Back); dragging it down leaves it playing in the mini player.
  *
  * The navigation bar shows the page's title, with a menu for sharing, Safari
  * and reloading.
  */
-export function WebScreen({ path, title }: Props) {
+export function WebScreen({ path, title, bare = false }: Props) {
   const ref = useRef<WebView | null>(null);
+  const insets = useSafeAreaInsets();
+  const scheme = useColorScheme() === "light" ? "light" : "dark";
   const tab = (useSegments() as string[])[1];
   const [pageTitle, setPageTitle] = useState("");
   const [currentUrl, setCurrentUrl] = useState(() => webUrl(path));
@@ -269,7 +289,9 @@ export function WebScreen({ path, title }: Props) {
     (url: string) => {
       const video = watchTarget(url);
       if (video) {
-        openVideo(video);
+        // From the Queue page, the player shows the queue it plays through.
+        const fromQueue = new URL(currentUrl).pathname.startsWith("/queue");
+        openVideo(video, { fromQueue });
         return;
       }
       router.push({
@@ -277,13 +299,75 @@ export function WebScreen({ path, title }: Props) {
         params: { path: webPathOf(url) },
       });
     },
-    [tab],
+    [tab, currentUrl],
   );
 
   const onPage = useCallback((titleText: string, url: string) => {
     setPageTitle(titleText);
     setCurrentUrl(url);
   }, []);
+
+  const page = (
+    <WebPageView
+      path={path}
+      webViewRef={ref}
+      onNavigate={onNavigate}
+      // A watch page loaded in a tab (rare: links open the panel) hands its
+      // video to the panel.
+      onPlay={playVideo}
+      onPage={onPage}
+    />
+  );
+
+  if (bare) {
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <View
+          style={[
+            styles.bare,
+            { paddingTop: insets.top, backgroundColor: BACKGROUND[scheme] },
+          ]}
+        >
+          {page}
+        </View>
+      </>
+    );
+  }
+
+  if (Platform.OS === "android")
+    return (
+      <>
+        <Stack.Screen
+          options={{
+            title: pageTitle || title,
+            // Android: the same three actions behind one header button.
+            headerRight: () => (
+              <Pressable
+                accessibilityLabel="More"
+                hitSlop={12}
+                onPress={() =>
+                  Alert.alert(pageTitle || title, undefined, [
+                    {
+                      text: "Share",
+                      onPress: () => void Share.share({ message: currentUrl }),
+                    },
+                    {
+                      text: "Open in browser",
+                      onPress: () => void Linking.openURL(currentUrl),
+                    },
+                    { text: "Reload", onPress: () => ref.current?.reload() },
+                  ])
+                }
+              >
+                <Sym name="ellipsis" size={24} tintColor={ACCENT} />
+              </Pressable>
+            ),
+          }}
+        />
+        {page}
+      </>
+    );
 
   return (
     <>
@@ -310,20 +394,13 @@ export function WebScreen({ path, title }: Props) {
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
-      <WebPageView
-        path={path}
-        webViewRef={ref}
-        onNavigate={onNavigate}
-        // A watch page loaded in a tab (rare: links open the panel) hands its
-        // video to the panel.
-        onPlay={playVideo}
-        onPage={onPage}
-      />
+      {page}
     </>
   );
 }
 
 const styles = StyleSheet.create({
+  bare: { flex: 1 },
   webView: { flex: 1 },
   loading: {
     ...StyleSheet.absoluteFill,

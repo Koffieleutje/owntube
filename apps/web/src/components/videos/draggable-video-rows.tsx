@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useRowDrag } from "@/components/videos/use-row-drag";
 import { DragHandleIcon } from "@/components/videos/video-action-icons";
 import type { VideoActionSurface } from "@/components/videos/video-action-registry";
@@ -30,6 +31,8 @@ export function DraggableVideoRows({
   onMove,
   onDrop,
   onRemove,
+  details,
+  reorderable = true,
 }: {
   items: DraggableRowItem[];
   surface: VideoActionSurface;
@@ -42,6 +45,10 @@ export function DraggableVideoRows({
   /** Persist the order once a drag completes. */
   onDrop: () => void;
   onRemove: (videoId: string) => void;
+  /** Content under a row's byline (e.g. its memos); null for none. */
+  details?: (videoId: string) => ReactNode;
+  /** False: a plain numbered list, no drag (e.g. a playlist sorted by title). */
+  reorderable?: boolean;
 }) {
   const drag = useRowDrag({ count: items.length, onMove, onDrop });
 
@@ -49,8 +56,8 @@ export function DraggableVideoRows({
     <ul
       // select-none + suppressed native drag: grabbing a row must not start
       // a text selection or the browser's link/image drag ghost.
-      className="select-none space-y-1"
-      {...drag.listProps}
+      className={cn("space-y-1", reorderable && "select-none")}
+      {...(reorderable ? drag.listProps : {})}
     >
       {items.map((item, i) => {
         const isDragging = drag.dragging === i;
@@ -58,7 +65,9 @@ export function DraggableVideoRows({
           <li
             key={item.videoId}
             ref={drag.setRowRef(i)}
-            onPointerDown={(e) => drag.rowPointerDown(e, i)}
+            onPointerDown={
+              reorderable ? (e) => drag.rowPointerDown(e, i) : undefined
+            }
             style={
               isDragging
                 ? { transform: `translateY(${drag.dragY}px)` }
@@ -80,18 +89,21 @@ export function DraggableVideoRows({
               size={size}
               leading={i + 1}
               dragHandle={
-                <button
-                  type="button"
-                  className="cursor-grab touch-none select-none px-1 py-2 text-[hsl(var(--muted-foreground))] transition hover:text-[hsl(var(--foreground))] active:cursor-grabbing"
-                  onPointerDown={(e) => drag.handlePointerDown(e, i)}
-                  aria-label="Drag to reorder"
-                >
-                  <DragHandleIcon className="h-[18px] w-[18px]" />
-                </button>
+                reorderable ? (
+                  <button
+                    type="button"
+                    className="cursor-grab touch-none select-none px-1 py-2 text-[hsl(var(--muted-foreground))] transition hover:text-[hsl(var(--foreground))] active:cursor-grabbing"
+                    onPointerDown={(e) => drag.handlePointerDown(e, i)}
+                    aria-label="Drag to reorder"
+                  >
+                    <DragHandleIcon className="h-[18px] w-[18px]" />
+                  </button>
+                ) : undefined
               }
               removeLabel={removeLabel}
               removeDisabled={removeDisabled}
               onRemove={() => onRemove(item.videoId)}
+              details={details?.(item.videoId)}
             />
           </li>
         );

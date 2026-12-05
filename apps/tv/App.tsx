@@ -2,6 +2,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { Shell } from "@/components/Shell";
+import { KidsApp } from "@/kids/KidsApp";
 import {
   clearAllProfiles,
   clearToken,
@@ -15,7 +16,9 @@ import { persister, queryClient } from "@/lib/query-client";
 import { trpcClient } from "@/lib/trpc";
 import { TrpcProvider } from "@/lib/trpc-react";
 import { createStyles } from "@/lib/ui-scale";
+import { IS_KIDS, IS_MUSIC } from "@/lib/variant";
 import { WatchProgressProvider } from "@/lib/watch-progress";
+import { MusicTvApp } from "@/music/MusicTvApp";
 import { LoginScreen } from "@/screens/LoginScreen";
 import { ProfilesScreen } from "@/screens/ProfilesScreen";
 import { ServerScreen } from "@/screens/ServerScreen";
@@ -39,7 +42,12 @@ async function nextAfterLeaving(): Promise<AuthState> {
   return rest.length > 0 ? "profiles" : "signedOut";
 }
 
+/** OwnTube Kids and Music (`APP_VARIANT`) are different apps on the same code. */
 export default function App() {
+  return IS_KIDS ? <KidsApp /> : <OwnTubeApp />;
+}
+
+function OwnTubeApp() {
   const [auth, setAuth] = useState<AuthState>("checking");
   // Who's watching opened from a signed-in session covers the shell rather
   // than replacing it, so Back returns to the very screen and card it was
@@ -52,16 +60,16 @@ export default function App() {
   useEffect(() => {
     Promise.all([loadServerUrl(), getToken(), listProfiles()]).then(
       ([server, token, profiles]) => {
-        // Ask for a server only on a fresh install: a TV already signed in
-        // predates the setting and keeps using the server it was built for.
+        // No server is built in: without a chosen one, choose it first. (A TV
+        // signed in before the setting existed keeps its sign-in, below.)
         setAuth(
-          profiles.length > 1
-            ? "profiles"
-            : token
-              ? "signedIn"
-              : server
-                ? "signedOut"
-                : "server",
+          !server
+            ? "server"
+            : profiles.length > 1
+              ? "profiles"
+              : token
+                ? "signedIn"
+                : "signedOut",
         );
       },
     );
@@ -120,12 +128,21 @@ export default function App() {
           />
         ) : auth === "signedIn" ? (
           <WatchProgressProvider key={shellKey}>
-            <Shell
-              onSignOut={signOut}
-              onChangeServer={changeServer}
-              onSwitchProfile={switchProfile}
-              suspended={pickerOpen}
-            />
+            {IS_MUSIC ? (
+              // OwnTube Music: the same sign-in and profiles, its own screens.
+              <MusicTvApp
+                onSignOut={signOut}
+                onSwitchProfile={switchProfile}
+                onChangeServer={changeServer}
+              />
+            ) : (
+              <Shell
+                onSignOut={signOut}
+                onChangeServer={changeServer}
+                onSwitchProfile={switchProfile}
+                suspended={pickerOpen}
+              />
+            )}
             {pickerOpen ? (
               <View style={StyleSheet.absoluteFill}>
                 <ProfilesScreen
@@ -158,7 +175,21 @@ export default function App() {
             }}
           />
         ) : auth === "server" ? (
-          <ServerScreen onDone={() => setAuth("signedOut")} />
+          <ServerScreen
+            onDone={() =>
+              // Signed in already (an install from before the setting): carry on.
+              void Promise.all([getToken(), listProfiles()]).then(
+                ([token, profiles]) =>
+                  setAuth(
+                    profiles.length > 1
+                      ? "profiles"
+                      : token
+                        ? "signedIn"
+                        : "signedOut",
+                  ),
+              )
+            }
+          />
         ) : (
           <LoginScreen
             onLoggedIn={() => setAuth("signedIn")}

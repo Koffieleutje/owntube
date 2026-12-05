@@ -1,3 +1,4 @@
+import { isPlaceholderSecret } from "@owntube/contracts/secrets";
 import { z } from "zod";
 
 /**
@@ -18,11 +19,14 @@ const configSchema = z.object({
    */
   transport: z.enum(["auto", "sabr"]).default("auto"),
   /**
-   * A Chromium for minting PO tokens when YouTube demands SABR attestation
-   * (the third transport step). Unset: no tokens; a rejection gets a fresh
-   * identity instead.
+   * Mint PO tokens (BotGuard in JSDOM, no browser) for WEB's player requests
+   * and its SABR streams, bound to the video. Without them WEB's SABR sends
+   * about a minute of video and then stops (2026-12-02).
    */
-  poBrowser: z.string().optional(),
+  poTokens: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
   /**
    * Which address family YouTube traffic leaves over. `auto` follows the
    * host's preference (IPv6 where it has it); on naggon on 2026-11-26 the IPv6
@@ -45,13 +49,13 @@ export type Config = z.infer<typeof configSchema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = configSchema.safeParse({
-    host: env.GATEWAY_HOST,
-    port: env.GATEWAY_PORT,
-    shutdownGraceMs: env.GATEWAY_SHUTDOWN_GRACE_MS,
+    host: env.GATEWAY_HOST || undefined,
+    port: env.GATEWAY_PORT || undefined,
+    shutdownGraceMs: env.GATEWAY_SHUTDOWN_GRACE_MS || undefined,
     signingKey: env.GATEWAY_SIGNING_KEY,
     transport: env.GATEWAY_TRANSPORT || undefined,
     egressFamily: env.GATEWAY_EGRESS_FAMILY || undefined,
-    poBrowser: env.GATEWAY_PO_BROWSER || undefined,
+    poTokens: env.GATEWAY_PO_TOKENS || undefined,
     cacheDir: env.GATEWAY_CACHE_DIR || undefined,
     imageCacheMaxBytes: env.GATEWAY_IMAGE_CACHE_MAX_BYTES || undefined,
     proxyUrl: env.GATEWAY_PROXY_URL || undefined,
@@ -59,6 +63,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!parsed.success) {
     throw new Error(
       `Invalid gateway configuration: ${z.prettifyError(parsed.error)}`,
+    );
+  }
+  // The example env files' placeholders pass the length check; a production
+  // gateway must not run on a publicly known key. Development may.
+  if (
+    env.NODE_ENV === "production" &&
+    isPlaceholderSecret(parsed.data.signingKey)
+  ) {
+    throw new Error(
+      "Invalid gateway configuration: GATEWAY_SIGNING_KEY is still the example placeholder; generate one with `openssl rand -base64 48`",
     );
   }
   return parsed.data;

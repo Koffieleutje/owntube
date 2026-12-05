@@ -57,6 +57,7 @@ const SECTIONS = [
   { id: "feed", title: "Feed" },
   { id: "actions", title: "Gestures & actions" },
   { id: "sponsorblock", title: "SponsorBlock" },
+  { id: "dearrow", title: "DeArrow" },
   { id: "data", title: "Import & export" },
   { id: "integrations", title: "Feeds & tokens" },
   { id: "server", title: "Server" },
@@ -331,6 +332,32 @@ export function SettingsPanel({ initial }: SettingsPanelProps) {
           </SettingRow>
         </SettingsSection>
 
+        <SettingsSection
+          id="dearrow"
+          title={sectionTitle("dearrow")}
+          description={
+            <>
+              Community-written titles and thumbnails from{" "}
+              <a
+                href="https://dearrow.ajay.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[hsl(var(--primary))] hover:underline"
+              >
+                DeArrow
+              </a>{" "}
+              instead of clickbait. Looked up by this server, never your
+              browser; hover a title to see the original.
+            </>
+          }
+        >
+          <ToggleRow
+            title="Show DeArrow titles and thumbnails"
+            checked={s.deArrowEnabled}
+            onChange={(v) => set({ deArrowEnabled: v })}
+          />
+        </SettingsSection>
+
         <SettingsSection id="data" title={sectionTitle("data")}>
           <DataExportRows />
           <TakeoutImportPanel />
@@ -338,6 +365,18 @@ export function SettingsPanel({ initial }: SettingsPanelProps) {
 
         <SettingsSection id="integrations" title={sectionTitle("integrations")}>
           <RssFeedsSection />
+          <ToggleRow
+            title="Include memos in podcast feeds"
+            description="Episode descriptions in your playlist, queue and saved feeds start with your memos on that video: who, when, the text and its link. Memos are private, so this is off unless you turn it on."
+            checked={s.includeMemosInFeeds}
+            onChange={(v) => set({ includeMemosInFeeds: v })}
+          />
+          <ToggleRow
+            title="Show memos in playlists"
+            description="On a playlist's page, each video's memos appear under it. The Memos button on the page switches this too."
+            checked={s.showMemosInPlaylists}
+            onChange={(v) => set({ showMemosInPlaylists: v })}
+          />
           <ApiTokensSection />
         </SettingsSection>
 
@@ -789,27 +828,25 @@ function ServerRows() {
   });
 
   return (
-    <>
-      <SettingRow
-        title="Cache"
-        description={
-          cacheMessage ??
-          "Clear OwnTube's own caches (home feed, RSS, SponsorBlock) after big imports."
-        }
+    <SettingRow
+      title="Cache"
+      description={
+        cacheMessage ??
+        "Clear OwnTube's own caches (home feed, RSS, SponsorBlock) after big imports."
+      }
+    >
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setCacheMessage(null);
+          clearCaches.mutate();
+        }}
+        disabled={clearCaches.isPending}
       >
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setCacheMessage(null);
-            clearCaches.mutate();
-          }}
-          disabled={clearCaches.isPending}
-        >
-          {clearCaches.isPending ? "Clearing…" : "Clear cache"}
-        </Button>
-      </SettingRow>
-    </>
+        {clearCaches.isPending ? "Clearing…" : "Clear cache"}
+      </Button>
+    </SettingRow>
   );
 }

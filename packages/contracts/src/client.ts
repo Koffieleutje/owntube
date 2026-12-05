@@ -3,12 +3,33 @@ import {
   type ChannelTab,
   channelPageSchema,
   commentPageSchema,
+  type KidsAge,
+  kidsChannelPageSchema,
+  kidsHomeSchema,
+  kidsItemsSchema,
+  musicArtistPageSchema,
+  musicCollectionSchema,
+  musicLyricsSchema,
+  musicMoodsSchema,
+  musicSearchResultSchema,
+  musicShelvesSchema,
+  musicUpNextSchema,
   playlistPageSchema,
   searchResultSchema,
   type UploadDate,
   videoDetailSchema,
   videoSummarySchema,
 } from "./model.ts";
+
+/**
+ * Whom YouTube Kids picks for: its age level, and optionally a language
+ * (`hl`, "nl") and country (`gl`, "NL"); without them the gateway's apply.
+ */
+export type KidsWho = { age: KidsAge; hl?: string; gl?: string };
+
+function kidsQuery(who: KidsWho): Record<string, string | undefined> {
+  return { age: who.age, hl: who.hl, gl: who.gl };
+}
 
 /** The gateway answered with an error (or not at all). */
 export class GatewayError extends Error {
@@ -124,6 +145,53 @@ export function createGatewayClient(options: GatewayClientOptions) {
           { url: urlOrHandle },
         )
       ).channelId,
+    music: {
+      home: () => get("/api/music/home", musicShelvesSchema),
+      explore: () => get("/api/music/explore", musicShelvesSchema),
+      moods: () => get("/api/music/moods", musicMoodsSchema),
+      mood: (params: string) =>
+        get(`/api/music/mood/${id(params)}`, musicShelvesSchema),
+      search: (q: string) =>
+        get("/api/music/search", musicSearchResultSchema, { q }),
+      artist: (channelId: string) =>
+        get(`/api/music/artist/${id(channelId)}`, musicArtistPageSchema),
+      album: (albumId: string) =>
+        get(`/api/music/album/${id(albumId)}`, musicCollectionSchema),
+      playlist: (playlistId: string) =>
+        get(`/api/music/playlist/${id(playlistId)}`, musicCollectionSchema),
+      upNext: (videoId: string) =>
+        get(`/api/music/upnext/${id(videoId)}`, musicUpNextSchema),
+      lyrics: (videoId: string) =>
+        get(`/api/music/lyrics/${id(videoId)}`, musicLyricsSchema),
+    },
+    kids: {
+      home: (who: KidsWho, o: { category?: string } = {}) =>
+        get("/api/kids/home", kidsHomeSchema, {
+          ...kidsQuery(who),
+          category: o.category,
+        }),
+      search: (who: KidsWho, q: string, o: { continuation?: string } = {}) =>
+        get("/api/kids/search", kidsItemsSchema, {
+          ...kidsQuery(who),
+          q,
+          continuation: o.continuation,
+        }),
+      channel: (
+        who: KidsWho,
+        channelId: string,
+        o: { continuation?: string } = {},
+      ) =>
+        get(`/api/kids/channel/${id(channelId)}`, kidsChannelPageSchema, {
+          ...kidsQuery(who),
+          continuation: o.continuation,
+        }),
+      related: (who: KidsWho, videoId: string) =>
+        get(
+          `/api/kids/related/${id(videoId)}`,
+          kidsItemsSchema,
+          kidsQuery(who),
+        ),
+    },
   };
 }
 

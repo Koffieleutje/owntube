@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Innertube, type Player } from "youtubei.js";
 import { loadPlayer } from "./decipher.ts";
 import type { Egress } from "./egress.ts";
-import type { Unplayable } from "./playability.ts";
+import { refusesSession, type Unplayable } from "./playability.ts";
 
 /**
  * One coherent identity towards YouTube: visitor data and the source address
@@ -36,7 +36,7 @@ export interface SessionPoolOptions {
   addresses?: AddressPolicy;
   /** A session is replaced after this long (default 1 h). */
   maxAgeMs?: number;
-  /** Bot checks in a row before a session is replaced (default 3). */
+  /** Bot checks or "try again later" answers in a row before a session is replaced (default 3). */
   maxStrikes?: number;
   /** The player JS is reloaded after this long (default 6 h). */
   playerMaxAgeMs?: number;
@@ -106,6 +106,14 @@ export class SessionPool {
     return this.#current;
   }
 
+  /** Whether `session` is still the one the pool hands out (not replaced, not too old). */
+  isCurrent(session: YouTubeSession): boolean {
+    return (
+      session.id === this.#currentId &&
+      this.#now() - session.createdAt < this.#maxAgeMs
+    );
+  }
+
   /** YouTube's player JS (signature timestamp, decipher functions), shared by all sessions. */
   async player(): Promise<Player> {
     if (
@@ -136,10 +144,14 @@ export class SessionPool {
   /** Tells the pool how YouTube answered a request made with `session`. */
   report(session: YouTubeSession, unplayable: Unplayable | null): void {
     if (session.id !== this.#currentId) return; // already replaced
-    if (unplayable?.kind !== "bot-check") {
+    // Only a played answer forgives: another client's refusal of the video
+    // in between (VISIONOS before its WEB fallback) says nothing about the
+    // session, and resetting there kept a bot-checked session forever.
+    if (unplayable === null) {
       this.#strikes = 0;
       return;
     }
+    if (!refusesSession(unplayable)) return;
     this.#strikes++;
     if (this.#strikes < this.#maxStrikes) return;
     this.#addresses.flag(session.localAddress);

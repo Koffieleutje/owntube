@@ -5,6 +5,8 @@ export type NavKey =
   | "recommended"
   | "shorts"
   | "explore"
+  | "music"
+  | "kids"
   | "subs"
   | "favorites"
   | "library"
@@ -313,6 +315,74 @@ const RecommendedIconActive = (
   </svg>
 );
 
+const MusicIcon = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <title>Music</title>
+    <path d="M9 18V5l11-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="17" cy="16" r="3" />
+  </svg>
+);
+
+const MusicIconActive = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <title>Music</title>
+    <path d="M9 18V5l11-2v13" />
+    <circle cx="6" cy="18" r="3" fill="currentColor" />
+    <circle cx="17" cy="16" r="3" fill="currentColor" />
+  </svg>
+);
+
+const KidsIcon = (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <title>Kids</title>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="9" cy="10" r="0.6" fill="currentColor" />
+    <circle cx="15" cy="10" r="0.6" fill="currentColor" />
+    <path d="M8.5 14.5c1 1.2 2.1 1.8 3.5 1.8s2.5-.6 3.5-1.8" />
+  </svg>
+);
+
+const KidsIconActive = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <title>Kids</title>
+    <circle cx="12" cy="12" r="10" fill="currentColor" />
+    <circle cx="9" cy="10" r="1.2" fill="hsl(var(--background))" />
+    <circle cx="15" cy="10" r="1.2" fill="hsl(var(--background))" />
+    <path
+      d="M8.5 14.5c1 1.2 2.1 1.8 3.5 1.8s2.5-.6 3.5-1.8"
+      fill="none"
+      stroke="hsl(var(--background))"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
 /** Browse group — above the sidebar divider. */
 export const SIDEBAR_NAV: NavItem[] = [
   {
@@ -342,6 +412,20 @@ export const SIDEBAR_NAV: NavItem[] = [
     label: "Live",
     icon: ExploreIcon,
     iconActive: ExploreIconActive,
+  },
+  {
+    key: "music",
+    href: "/music",
+    label: "Music",
+    icon: MusicIcon,
+    iconActive: MusicIconActive,
+  },
+  {
+    key: "kids",
+    href: "/kids",
+    label: "Kids",
+    icon: KidsIcon,
+    iconActive: KidsIconActive,
   },
 ];
 

@@ -6,13 +6,13 @@ import {
   videoDetailSchema,
 } from "@owntube/contracts/model";
 import { beforeAll, describe, expect, it } from "vitest";
-import { Log } from "youtubei.js";
+import { Log, YTNodes } from "youtubei.js";
 import { createCorpusContext } from "../fixtures/context.ts";
 import { createReplayFetch } from "../fixtures/replay-fetch.ts";
 import { readFixture } from "../fixtures/store.ts";
 import { classifyPlayability } from "../playability.ts";
 import type { RawPlayerResponse } from "../player.ts";
-import { Catalog } from "./catalog.ts";
+import { Catalog, decodeSuggestions, heatmapOf } from "./catalog.ts";
 
 beforeAll(() => Log.setLevel(Log.Level.NONE));
 
@@ -235,6 +235,28 @@ describe("Catalog on recorded YouTube responses", () => {
     expectNoGoogleImages(v);
   });
 
+  it("reads the Most replayed heatmap from the page's heat markers", async () => {
+    const v = videoDetailSchema.parse(
+      await (await replayed("catalog-video")).video("dQw4w9WgXcQ"),
+    );
+    expect(v.heatmap?.bucketMs).toBe(2140);
+    expect(v.heatmap?.intensities).toHaveLength(100);
+    expect(v.heatmap?.intensities[0]).toBe(1);
+    expect(v.heatmap?.intensities[1]).toBe(0.423);
+    // 100 buckets cover the 213-second video (YouTube rounds them up a little).
+    const coveredMs =
+      (v.heatmap?.bucketMs ?? 0) * (v.heatmap?.intensities.length ?? 0);
+    expect(Math.abs(coveredMs - (v.durationSec ?? 0) * 1000)).toBeLessThan(
+      2000,
+    );
+  });
+
+  it("has no heatmap where YouTube sends none", async () => {
+    const v = await (await replayed("catalog-chapters")).video("cm94WV0ReKg");
+    expect(v.heatmap).toBeUndefined();
+    expect("heatmap" in v).toBe(false);
+  });
+
   it("says a members-only video is members-only", async () => {
     const v = await (await replayed("catalog-members-only")).video(
       "qiLUvCt3k6g",
@@ -251,5 +273,62 @@ describe("Catalog on recorded YouTube responses", () => {
         .filter((v) => v.live === "live")
         .every((v) => v.durationSec === undefined && v.views === undefined),
     ).toBe(true);
+  });
+});
+
+describe("decodeSuggestions", () => {
+  it("reads the charset the response declares", () => {
+    const latin1 = new Uint8Array([0x73, 0x6d, 0xe5, 0x6c]).buffer; // "smål" in ISO-8859-1
+    expect(
+      decodeSuggestions(latin1, "text/javascript; charset=ISO-8859-1"),
+    ).toBe("smål");
+    const utf8 = new TextEncoder().encode("slagsmål").buffer as ArrayBuffer;
+    expect(decodeSuggestions(utf8, "text/javascript; charset=UTF-8")).toBe(
+      "slagsmål",
+    );
+    expect(decodeSuggestions(utf8, null)).toBe("slagsmål");
+    expect(decodeSuggestions(utf8, "text/plain; charset=bogus")).toBe(
+      "slagsmål",
+    );
+  });
+});
+
+describe("heatmapOf", () => {
+  const heatmap = (
+    markers: Array<{ start: number; duration: number; score: number }>,
+  ) =>
+    new YTNodes.Heatmap({
+      heatMarkers: markers.map((m) => ({
+        HeatMarker: {
+          startMillis: String(m.start),
+          durationMillis: String(m.duration),
+          intensityScoreNormalized: m.score,
+        },
+      })),
+      heatMarkersDecorations: [],
+    });
+
+  it("orders even buckets and clamps their scores", () => {
+    expect(
+      heatmapOf(
+        heatmap([
+          { start: 1000, duration: 1000, score: 1.2 },
+          { start: 0, duration: 1000, score: 0.12345 },
+        ]),
+      ),
+    ).toEqual({ heatmap: { bucketMs: 1000, intensities: [0.123, 1] } });
+  });
+
+  it("leaves out markers that are missing or do not tile the video", () => {
+    expect(heatmapOf(null)).toEqual({});
+    expect(heatmapOf(heatmap([]))).toEqual({});
+    expect(
+      heatmapOf(
+        heatmap([
+          { start: 0, duration: 1000, score: 1 },
+          { start: 5000, duration: 1000, score: 1 },
+        ]),
+      ),
+    ).toEqual({});
   });
 });

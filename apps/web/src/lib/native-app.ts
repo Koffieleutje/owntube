@@ -17,6 +17,57 @@ export function isNativeAppUserAgent(
   return Boolean(userAgent?.includes(NATIVE_APP_UA_TOKEN));
 }
 
+/**
+ * The OwnTube Kids iOS app's token (`OwnTubeKids/<version>`): a plain web view
+ * of the Kids pages, which play in the web player. Not `NATIVE_APP_UA_TOKEN`:
+ * the web's own chrome is already left out on the Kids pages.
+ */
+export const KIDS_APP_UA_TOKEN = "OwnTubeKids/";
+
+export function isKidsAppUserAgent(
+  userAgent: string | null | undefined,
+): boolean {
+  return Boolean(userAgent?.includes(KIDS_APP_UA_TOKEN));
+}
+
+/**
+ * The Kids and Music apps' "Change server": the page asks the app (which
+ * shows its server screen). Posted as `{ type: APP_CHANGE_SERVER }`.
+ */
+export const APP_CHANGE_SERVER = "ot-app:change-server";
+
+/** Inside the OwnTube Kids or Music app, which can change its server. */
+export function canAskAppForServer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "ReactNativeWebView" in window &&
+    /OwnTube(Kids|Music)\//.test(navigator.userAgent)
+  );
+}
+
+/** Asks the Kids or Music app to show its server screen. */
+export function askAppForServer(): void {
+  (
+    window as unknown as {
+      ReactNativeWebView?: { postMessage: (data: string) => void };
+    }
+  ).ReactNativeWebView?.postMessage(
+    JSON.stringify({ type: APP_CHANGE_SERVER }),
+  );
+}
+
+/**
+ * Which separate app the page is in, from its user agent: the Kids or Music
+ * app (their pages draw their own frame), or neither.
+ */
+export function variantAppOf(
+  userAgent: string | null | undefined,
+): "kids" | "music" | null {
+  if (userAgent?.includes(KIDS_APP_UA_TOKEN)) return "kids";
+  if (userAgent?.includes("OwnTubeMusic/")) return "music";
+  return null;
+}
+
 /** A video for the native player, as the watch page knows it. */
 export type NativePlayRequest = {
   videoId: string;

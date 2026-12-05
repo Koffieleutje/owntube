@@ -2,8 +2,7 @@
  * WebSub announcements. Announcements use each feed's secret address (see
  * secret-urls.ts): the hub fetches whatever it is told to subscribe to, and
  * a secret address carries no password to hand it. A feed whose owner has no
- * token yet (none issued) is skipped — there is no secret address to
- * announce.
+ * token in the store is skipped: there is no address to announce.
  */
 import { secretFeedPath } from "./secret-urls.ts";
 import type { FeedKey } from "./store.ts";
@@ -16,10 +15,15 @@ export type HubConfig = {
   token: string;
 };
 
-export function hubTopicUrls(publicUrl: string, feed: FeedKey, token: string): string[] {
+export function hubTopicUrls(
+  publicUrl: string,
+  feed: FeedKey,
+  token: string,
+): string[] {
   const origin = new URL(publicUrl).origin;
   return (["audio", "video"] as const).map(
-    (variant) => `${origin}${secretFeedPath(token, feed.kind, feed.slug, variant)}`,
+    (variant) =>
+      `${origin}${secretFeedPath(token, feed.kind, feed.slug, variant)}`,
   );
 }
 

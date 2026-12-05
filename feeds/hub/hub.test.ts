@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { type HubResult, Hub } from "./hub.ts";
+import { Hub, type HubResult } from "./hub.ts";
 import { SubscriptionStore } from "./store.ts";
 import { topicKey } from "./topic.ts";
 
@@ -61,16 +61,19 @@ function subscriber(deliveryStatus = 200) {
   });
 }
 
-/** A feeds server with per-user content behind Basic Auth. */
+const TOKENS = { alice: "a".repeat(32), bob: "b".repeat(32) };
+/** A user's queue feed path on the feeds server. */
+const feedOf = (user: keyof typeof TOKENS) =>
+  `/rss/${TOKENS[user]}/queue/queue.audio.xml`;
+
+/** A feeds server with per-user content at secret addresses. */
 function topicServer() {
-  const users: Record<string, string> = { alice: "pw-a", bob: "pw-b" };
   return listen((r, res) => {
-    const m = (r.headers.authorization ?? "").match(/^Basic (.+)$/);
-    const [user, pass] = m
-      ? Buffer.from(m[1], "base64").toString("utf8").split(":")
-      : [];
-    if (!user || users[user] !== pass) {
-      res.writeHead(401);
+    const user = Object.entries(TOKENS).find(
+      ([, t]) => r.url === `/rss/${t}/queue/queue.audio.xml`,
+    )?.[0];
+    if (!user) {
+      res.writeHead(404);
       res.end();
       return;
     }
@@ -79,7 +82,9 @@ function topicServer() {
   });
 }
 
-function freshHub(overrides: Partial<ConstructorParameters<typeof Hub>[0]> = {}) {
+function freshHub(
+  overrides: Partial<ConstructorParameters<typeof Hub>[0]> = {},
+) {
   const store = new SubscriptionStore(
     fs.mkdtempSync(path.join(os.tmpdir(), "websub-hub-")),
   );
@@ -95,7 +100,14 @@ function freshHub(overrides: Partial<ConstructorParameters<typeof Hub>[0]> = {})
     log: () => {},
     ...overrides,
   });
-  return { hub, store, now: () => now, advance: (s: number) => { now += s; } };
+  return {
+    hub,
+    store,
+    now: () => now,
+    advance: (s: number) => {
+      now += s;
+    },
+  };
 }
 
 function form(fields: Record<string, string | string[]>): URLSearchParams {
@@ -111,12 +123,12 @@ async function settle(result: HubResult): Promise<HubResult> {
   return result;
 }
 
-const FEED = "/rss/queue/queue.audio.xml";
+const FEED = feedOf("alice");
 
 test("a verified subscribe is stored with a clamped lease", async () => {
   const sub = await subscriber();
   const { hub, store, now } = freshHub();
-  const topic = `http://alice:pw-a@127.0.0.1:1${FEED}`;
+  const topic = `http://127.0.0.1:1${FEED}`;
   const result = await settle(
     await hub.handle(
       form({
@@ -145,10 +157,14 @@ test("a subscriber that does not echo the challenge is not stored", async () => 
     res.end("nope");
   });
   const { hub, store, now } = freshHub();
-  const topic = `http://alice:pw-a@127.0.0.1:1${FEED}`;
+  const topic = `http://127.0.0.1:1${FEED}`;
   await settle(
     await hub.handle(
-      form({ "hub.mode": "subscribe", "hub.callback": `${sub.base}/cb`, "hub.topic": topic }),
+      form({
+        "hub.mode": "subscribe",
+        "hub.callback": `${sub.base}/cb`,
+        "hub.topic": topic,
+      }),
     ),
   );
   assert.equal(store.active(topicKey(topic) as string, now()).length, 0);
@@ -159,15 +175,28 @@ test("subscribe is refused for foreign topics, private callbacks and long secret
   const { hub } = freshHub({
     isCallbackAllowed: async (cb) => !cb.includes("10.0.0.1"),
   });
-  const base = { "hub.mode": "subscribe", "hub.callback": "https://pc.example/cb" };
-  const foreign = await hub.handle(form({ ...base, "hub.topic": "https://evil.example/feed" }));
+  const base = {
+    "hub.mode": "subscribe",
+    "hub.callback": "https://pc.example/cb",
+  };
+  const foreign = await hub.handle(
+    form({ ...base, "hub.topic": "https://evil.example/feed" }),
+  );
   assert.equal(foreign.status, 400);
   const privateCb = await hub.handle(
-    form({ ...base, "hub.callback": "http://10.0.0.1/cb", "hub.topic": `http://127.0.0.1${FEED}` }),
+    form({
+      ...base,
+      "hub.callback": "http://10.0.0.1/cb",
+      "hub.topic": `http://127.0.0.1${FEED}`,
+    }),
   );
   assert.equal(privateCb.status, 400);
   const longSecret = await hub.handle(
-    form({ ...base, "hub.topic": `http://127.0.0.1${FEED}`, "hub.secret": "x".repeat(200) }),
+    form({
+      ...base,
+      "hub.topic": `http://127.0.0.1${FEED}`,
+      "hub.secret": "x".repeat(200),
+    }),
   );
   assert.equal(longSecret.status, 400);
   const badMode = await hub.handle(form({ "hub.mode": "list" }));
@@ -177,17 +206,17 @@ test("subscribe is refused for foreign topics, private callbacks and long secret
 test("publish needs the bearer token", async () => {
   const { hub } = freshHub();
   const res = await hub.handle(
-    form({ "hub.mode": "publish", "hub.url": `http://alice@127.0.0.1${FEED}` }),
+    form({ "hub.mode": "publish", "hub.url": `http://127.0.0.1${FEED}` }),
     "Bearer wrong",
   );
   assert.equal(res.status, 401);
 });
 
-test("publish delivers the feed fetched with the subscriber's credentials, signed", async () => {
+test("publish delivers the fetched feed, signed", async () => {
   const feeds = await topicServer();
   const sub = await subscriber();
   const { hub } = freshHub();
-  const topic = `http://alice:pw-a@127.0.0.1:${feeds.port}${FEED}`;
+  const topic = `http://127.0.0.1:${feeds.port}${FEED}`;
   await settle(
     await hub.handle(
       form({
@@ -200,7 +229,10 @@ test("publish delivers the feed fetched with the subscriber's credentials, signe
   );
   const result = await settle(
     await hub.handle(
-      form({ "hub.mode": "publish", "hub.url": `http://alice@127.0.0.1:${feeds.port}${FEED}` }),
+      form({
+        "hub.mode": "publish",
+        "hub.url": `http://127.0.0.1:${feeds.port}${FEED}`,
+      }),
       "Bearer tok",
     ),
   );
@@ -212,7 +244,10 @@ test("publish delivers the feed fetched with the subscriber's credentials, signe
     delivery.headers["x-hub-signature"],
     `sha256=${createHmac("sha256", "s3cret").update("<rss>alice</rss>").digest("hex")}`,
   );
-  assert.match(String(delivery.headers.link), /<https:\/\/websub\.example\/>; rel="hub"/);
+  assert.match(
+    String(delivery.headers.link),
+    /<https:\/\/websub\.example\/>; rel="hub"/,
+  );
   await Promise.all([feeds.close(), sub.close()]);
 });
 
@@ -229,15 +264,22 @@ test("the topic is fetched with topicFetch, not fetch", async () => {
     },
     topicFetch: fetch,
   });
-  const topic = `http://alice:pw-a@127.0.0.1:${feeds.port}${FEED}`;
+  const topic = `http://127.0.0.1:${feeds.port}${FEED}`;
   await settle(
     await hub.handle(
-      form({ "hub.mode": "subscribe", "hub.callback": `${sub.base}/cb`, "hub.topic": topic }),
+      form({
+        "hub.mode": "subscribe",
+        "hub.callback": `${sub.base}/cb`,
+        "hub.topic": topic,
+      }),
     ),
   );
   const result = await settle(
     await hub.handle(
-      form({ "hub.mode": "publish", "hub.url": `http://alice@127.0.0.1:${feeds.port}${FEED}` }),
+      form({
+        "hub.mode": "publish",
+        "hub.url": `http://127.0.0.1:${feeds.port}${FEED}`,
+      }),
       "Bearer tok",
     ),
   );
@@ -252,23 +294,26 @@ test("announcing one user's feed never reaches another user's subscriber", async
   const alice = await subscriber();
   const bob = await subscriber();
   const { hub } = freshHub();
-  for (const [s, cred] of [
-    [alice, "alice:pw-a"],
-    [bob, "bob:pw-b"],
+  for (const [s, user] of [
+    [alice, "alice"],
+    [bob, "bob"],
   ] as const) {
     await settle(
       await hub.handle(
         form({
           "hub.mode": "subscribe",
           "hub.callback": `${s.base}/cb`,
-          "hub.topic": `http://${cred}@127.0.0.1:${feeds.port}${FEED}`,
+          "hub.topic": `http://127.0.0.1:${feeds.port}${feedOf(user)}`,
         }),
       ),
     );
   }
   await settle(
     await hub.handle(
-      form({ "hub.mode": "publish", "hub.url": `http://alice@127.0.0.1:${feeds.port}${FEED}` }),
+      form({
+        "hub.mode": "publish",
+        "hub.url": `http://127.0.0.1:${feeds.port}${FEED}`,
+      }),
       "Bearer tok",
     ),
   );
@@ -283,17 +328,24 @@ test("a callback answering 410 Gone is unsubscribed; failures retry then give up
   const gone = await subscriber(410);
   const failing = await subscriber(500);
   const { hub, store, now } = freshHub();
-  const topic = `http://alice:pw-a@127.0.0.1:${feeds.port}${FEED}`;
+  const topic = `http://127.0.0.1:${feeds.port}${FEED}`;
   for (const s of [gone, failing]) {
     await settle(
       await hub.handle(
-        form({ "hub.mode": "subscribe", "hub.callback": `${s.base}/cb`, "hub.topic": topic }),
+        form({
+          "hub.mode": "subscribe",
+          "hub.callback": `${s.base}/cb`,
+          "hub.topic": topic,
+        }),
       ),
     );
   }
   await settle(
     await hub.handle(
-      form({ "hub.mode": "publish", "hub.url": `http://alice@127.0.0.1:${feeds.port}${FEED}` }),
+      form({
+        "hub.mode": "publish",
+        "hub.url": `http://127.0.0.1:${feeds.port}${FEED}`,
+      }),
       "Bearer tok",
     ),
   );
@@ -311,7 +363,7 @@ test("expired subscriptions and callbacks that turned private get nothing", asyn
   const sub = await subscriber();
   let allow = true;
   const { hub, advance } = freshHub({ isCallbackAllowed: async () => allow });
-  const topic = `http://alice:pw-a@127.0.0.1:${feeds.port}${FEED}`;
+  const topic = `http://127.0.0.1:${feeds.port}${FEED}`;
   await settle(
     await hub.handle(
       form({
@@ -324,7 +376,10 @@ test("expired subscriptions and callbacks that turned private get nothing", asyn
   );
   const publish = () =>
     hub.handle(
-      form({ "hub.mode": "publish", "hub.url": `http://alice@127.0.0.1:${feeds.port}${FEED}` }),
+      form({
+        "hub.mode": "publish",
+        "hub.url": `http://127.0.0.1:${feeds.port}${FEED}`,
+      }),
       "Bearer tok",
     );
   allow = false;
@@ -340,11 +395,15 @@ test("expired subscriptions and callbacks that turned private get nothing", asyn
 test("a verified unsubscribe removes the subscription", async () => {
   const sub = await subscriber();
   const { hub, store, now } = freshHub();
-  const topic = `http://alice:pw-a@127.0.0.1:1${FEED}`;
+  const topic = `http://127.0.0.1:1${FEED}`;
   for (const mode of ["subscribe", "unsubscribe"]) {
     await settle(
       await hub.handle(
-        form({ "hub.mode": mode, "hub.callback": `${sub.base}/cb`, "hub.topic": topic }),
+        form({
+          "hub.mode": mode,
+          "hub.callback": `${sub.base}/cb`,
+          "hub.topic": topic,
+        }),
       ),
     );
   }

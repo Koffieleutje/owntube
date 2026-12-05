@@ -10,7 +10,7 @@ import { useIgnoredVideos } from "@/components/videos/ignored-videos-context";
 import { PlaylistIcon } from "@/components/videos/video-action-icons";
 import { VideoGrid } from "@/components/videos/video-grid";
 import { useWatchProgressMap } from "@/components/videos/video-membership-context";
-import { mergeVideosNewestFirst } from "@/lib/published-sort-key";
+import { mergeVideoPages } from "@/lib/published-sort-key";
 import { youtubeImageViaInstance } from "@/lib/youtube-image-via-instance";
 import { playlistHref } from "@/lib/yt-routes";
 import type { ChannelTab, UnifiedVideo } from "@/server/catalog/types";
@@ -105,11 +105,10 @@ export function ChannelVideosSection({
 
   const allVideos = useMemo(
     () =>
-      mergeVideosNewestFirst(query.data?.pages.map((p) => p.videos) ?? []).map(
-        (v) =>
-          v.channelAvatarUrl || !channelAvatarUrl
-            ? v
-            : { ...v, channelAvatarUrl },
+      mergeVideoPages(query.data?.pages.map((p) => p.videos) ?? []).map((v) =>
+        v.channelAvatarUrl || !channelAvatarUrl
+          ? v
+          : { ...v, channelAvatarUrl },
       ),
     [query.data?.pages, channelAvatarUrl],
   );
@@ -260,6 +259,7 @@ export function ChannelVideosSection({
               enableSwipe={false}
               dimVideoIds={dimVideoIds}
               hasNextPage={Boolean(query.hasNextPage)}
+              moreToShow={!capped && hasHiddenVideos}
               isFetchingNextPage={query.isFetchingNextPage}
               fetchNextPage={query.fetchNextPage}
             />

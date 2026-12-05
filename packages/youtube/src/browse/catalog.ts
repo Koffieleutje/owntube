@@ -10,12 +10,30 @@ import type {
   UploadDate,
   VideoDetail,
 } from "@owntube/contracts/model";
-import { type Innertube, YT, YTNodes } from "youtubei.js";
+import { Constants, type Innertube, YT, YTNodes } from "youtubei.js";
 import type { Unplayable } from "../playability.ts";
 import type { RawFormat, RawPlayerResponse } from "../player.ts";
 import { toImages } from "./images.ts";
-import { collaboratorsFrom, collectItems, findContinuation } from "./items.ts";
+import {
+  collaboratorsFrom,
+  collectItems,
+  findContinuation,
+  findListContinuation,
+} from "./items.ts";
 import { exactCount, parseCount } from "./text.ts";
+
+/** A suggestions body in the charset its Content-Type names (UTF-8 if none or unknown). */
+export function decodeSuggestions(
+  body: ArrayBuffer,
+  contentType: string | null,
+): string {
+  const charset = /charset=([^;\s]+)/i.exec(contentType ?? "")?.[1];
+  try {
+    return new TextDecoder(charset ?? "utf-8").decode(body);
+  } catch {
+    return new TextDecoder().decode(body);
+  }
+}
 
 /** YouTube's "Live" destination channel: OwnTube's Live page. */
 export const LIVE_CHANNEL = "UC4R8DWoMoI7CAwX8_LjQHig";
@@ -96,6 +114,8 @@ export class Catalog {
     );
     const start = web?.basic_info.start_timestamp ?? b.start_timestamp;
     const startsAt = start ? new Date(start).getTime() : undefined;
+    // The microformat (WEB's answer) carries the category; our own client's often does not.
+    const category = web?.basic_info.category ?? b.category ?? undefined;
     const unplayable = player.unplayable;
     const related = collectItems(info.watch_next_feed ?? []).videos;
     const formats = player.raw.streamingData?.adaptiveFormats ?? [];
@@ -140,7 +160,7 @@ export class Catalog {
       ...(unplayable?.kind === "members-only" ? { membersOnly: true } : {}),
       description: b.short_description ?? "",
       keywords: b.keywords ?? [],
-      ...(b.category ? { category: b.category } : {}),
+      ...(category ? { category } : {}),
       ...(likes ? { likes } : {}),
       captions,
       ...(originalLanguage ? { originalLanguage } : {}),
@@ -148,6 +168,7 @@ export class Catalog {
       qualities,
       ...storyboardOf(info.storyboards),
       chapters: chaptersOf(info.player_overlays),
+      ...heatmapOf(info.heat_map),
       related,
       unplayable: unplayable
         ? { kind: unplayable.kind, reason: unplayable.reason }
@@ -229,8 +250,41 @@ export class Catalog {
     return { ...items, ...(next ? { continuation: next } : {}) };
   }
 
+  /**
+   * youtubei.js's `getSearchSuggestions`, but read in the charset YouTube
+   * declares: by default the endpoint answers in ISO-8859-1, which youtubei.js
+   * decodes as UTF-8 ("slagsmål" → "slagsm�l"). `oe=utf-8` asks for UTF-8; the
+   * declared charset is still honoured should YouTube ignore it.
+   */
   async suggestions(query: string): Promise<string[]> {
-    return (await this.#yt()).getSearchSuggestions(query);
+    const { session } = await this.#yt();
+    const url = new URL(`${Constants.URLS.YT_SUGGESTIONS}/complete/search`);
+    url.searchParams.set("client", "youtube");
+    url.searchParams.set("gs_ri", "youtube");
+    url.searchParams.set("gs_id", "0");
+    url.searchParams.set("cp", "0");
+    url.searchParams.set("ds", "yt");
+    url.searchParams.set("sugexp", Constants.CLIENTS.WEB.SUGG_EXP_ID);
+    url.searchParams.set("hl", session.context.client.hl);
+    url.searchParams.set("gl", session.context.client.gl);
+    url.searchParams.set("ie", "utf-8");
+    url.searchParams.set("oe", "utf-8");
+    url.searchParams.set("q", query);
+    const response = await session.http.fetch_function(url, {
+      headers: { Cookie: session.cookie || "" },
+    });
+    if (!response.ok)
+      throw new Error(`search suggestions: HTTP ${response.status}`);
+    const text = decodeSuggestions(
+      await response.arrayBuffer(),
+      response.headers.get("content-type"),
+    );
+    const start = text.indexOf("(");
+    const data = JSON.parse(text.slice(start + 1, text.lastIndexOf(")"))) as [
+      string,
+      [string, ...unknown[]][],
+    ];
+    return data[1].map((s) => s[0]);
   }
 
   async comments(
@@ -258,9 +312,9 @@ export class Catalog {
   ): Promise<PlaylistPage> {
     const yt = await this.#yt();
     if (continuation)
-      return listPage(await this.#continue(yt, "/browse", continuation));
+      return playlistPage(await this.#continue(yt, "/browse", continuation));
     const p = await yt.getPlaylist(playlistId);
-    const page = listPage(p.page);
+    const page = playlistPage(p.page);
     const count = parseCount(p.info.total_items);
     const channel =
       p.info.author?.id && p.info.author.name
@@ -321,6 +375,17 @@ function listPage(root: unknown): {
     playlists: items.playlists,
     ...(next ? { continuation: next } : {}),
   };
+}
+
+/**
+ * A playlist's videos and its own next page — never the continuation of the
+ * "related playlists" shelf YouTube appends below the list, which pages a
+ * different list (and stopped every ordinary playlist at its first 100).
+ */
+function playlistPage(root: unknown): ReturnType<typeof listPage> {
+  const { videos, playlists } = listPage(root);
+  const next = findListContinuation(root);
+  return { videos, playlists, ...(next ? { continuation: next } : {}) };
 }
 
 function channelDetail(
@@ -409,6 +474,34 @@ function chaptersOf(overlays: unknown): VideoDetail["chapters"] {
   }));
 }
 
+/**
+ * The "Most replayed" graph from the `/next` response's heat markers: equal
+ * buckets from the start (YouTube sends 100). Markers that do not tile the
+ * video evenly are left out rather than drawn wrong.
+ */
+export function heatmapOf(
+  heatmap: YTNodes.Heatmap | null | undefined,
+): Pick<VideoDetail, "heatmap"> {
+  const markers = [...(heatmap?.heat_markers ?? [])].sort(
+    (a, b) => a.time_range_start_millis - b.time_range_start_millis,
+  );
+  const bucketMs = Math.round(markers[0]?.marker_duration_millis ?? 0);
+  if (bucketMs <= 0) return {};
+  const even = markers.every(
+    (m, i) =>
+      Math.abs(m.marker_duration_millis - bucketMs) <= 1 &&
+      Math.abs(m.time_range_start_millis - i * bucketMs) <= markers.length,
+  );
+  if (!even) return {};
+  const intensities = markers.map((m) => {
+    const score = m.heat_marker_intensity_score_normalized;
+    return Number.isFinite(score)
+      ? Math.round(Math.min(1, Math.max(0, score)) * 1000) / 1000
+      : 0;
+  });
+  return { heatmap: { bucketMs, intensities } };
+}
+
 /** An external link of a channel's About panel: YouTube wraps the URL in its redirector. */
 function linkOf(
   view: YTNodes.ChannelExternalLinkView,
@@ -454,6 +547,18 @@ function storyboardOf(storyboards: unknown): { storyboard?: Storyboard } {
   const board = storyboards.boards[storyboards.boards.length - 1];
   const templateUrl = board && toImages([{ url: board.template_url }])[0]?.url;
   if (!board || !templateUrl) return {};
+  // YouTube sometimes sends a board with a zero interval or count; it can't
+  // be used for previews, and the contract would reject the whole video.
+  const counts = [
+    board.thumbnail_width,
+    board.thumbnail_height,
+    board.thumbnail_count,
+    board.interval,
+    board.columns,
+    board.rows,
+    board.storyboard_count,
+  ];
+  if (!counts.every((n) => Number.isInteger(n) && n > 0)) return {};
   return {
     storyboard: {
       kind: "vod",

@@ -42,6 +42,8 @@ import { ChannelScreen } from "@/screens/ChannelScreen";
 import { HistoryScreen } from "@/screens/HistoryScreen";
 import { HomeScreen } from "@/screens/HomeScreen";
 import { LibraryScreen } from "@/screens/LibraryScreen";
+import { LiveScreen } from "@/screens/LiveScreen";
+import { MusicScreen } from "@/screens/MusicScreen";
 import { PlaylistsScreen } from "@/screens/PlaylistsScreen";
 import { QueueScreen } from "@/screens/QueueScreen";
 import { RecommendedScreen } from "@/screens/RecommendedScreen";
@@ -50,7 +52,6 @@ import { SearchScreen } from "@/screens/SearchScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { ShortsScreen } from "@/screens/ShortsScreen";
 import { SubscriptionsScreen } from "@/screens/SubscriptionsScreen";
-import { LiveScreen } from "@/screens/LiveScreen";
 import { WatchScreen } from "@/screens/WatchScreen";
 import { colors, spacing } from "@/theme";
 
@@ -121,6 +122,7 @@ const KEPT_SECTIONS: ReadonlySet<Section> = new Set<Section>([
   "recommended",
   "saved",
   "trending",
+  "music",
   "subscriptions",
   "favorites",
   "playlists",
@@ -437,6 +439,8 @@ export function Shell({
         return <SavedScreen nav={nav} />;
       case "trending":
         return <LiveScreen nav={nav} />;
+      case "music":
+        return <MusicScreen nav={nav} />;
       case "shorts":
         return (
           <ShortsScreen

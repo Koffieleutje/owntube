@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -184,10 +185,20 @@ export const playlists = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     description: text("description"),
+    /**
+     * Set while the playlist is shared by link: anyone with
+     * /playlists/shared/<token> can see it, signed in or not. Null = private.
+     */
+    shareToken: text("share_token"),
+    /** How the playlist page orders the items (PLAYLIST_SORTS); `manual` = position. */
+    sortOrder: text("sort_order").notNull().default("manual"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
-  (t) => [index("playlists_user_idx").on(t.userId)],
+  (t) => [
+    index("playlists_user_idx").on(t.userId),
+    uniqueIndex("playlists_share_token_unique").on(t.shareToken),
+  ],
 );
 
 export const playlistItems = sqliteTable(
@@ -206,8 +217,22 @@ export const playlistItems = sqliteTable(
   (t) => [
     uniqueIndex("playlist_items_unique_video").on(t.playlistId, t.videoId),
     index("playlist_items_playlist_idx").on(t.playlistId),
+    index("playlist_items_playlist_added_idx").on(t.playlistId, t.addedAt),
   ],
 );
+
+/**
+ * Video titles kept locally, so a playlist can be sorted A–Z and searched in
+ * SQL instead of asking the gateway for every item. Filled from the summaries
+ * the playlist page already fetches; `title` null = the gateway had none
+ * (deleted/private), asked again after a while (checkedAt, unix seconds).
+ */
+export const videoTitles = sqliteTable("video_titles", {
+  videoId: text("video_id").primaryKey(),
+  title: text("title"),
+  channelName: text("channel_name"),
+  checkedAt: integer("checked_at").notNull(),
+});
 
 /** Per-user tags on playlists — same idea as channel_tags. */
 export const playlistTags = sqliteTable(
@@ -353,4 +378,110 @@ export const publishedFeeds = sqliteTable(
       t.refId,
     ),
   ],
+);
+
+/**
+ * Private notes on a video: typed in OwnTube (`direct`) or added by an
+ * automation through the API (`slack`, `link`), with where and when they were
+ * said. A source memo is a quote and stays read-only. (source_url, video) is
+ * unique per user, so an automation that retries the same Slack message stores
+ * it once per video it shares. Title and channel name are denormalized at write time (like
+ * watch_history) so library search finds memo videos no other table knows.
+ */
+export const videoMemos = sqliteTable(
+  "video_memos",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    videoId: text("video_id").notNull(),
+    channelId: text("channel_id"),
+    text: text("text").notNull(),
+    /** Unix seconds the memo was said (Slack post time, or when it was typed). */
+    occurredAt: integer("occurred_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    /** `direct` | `slack` | `link` (MEMO_SOURCE_KINDS). */
+    sourceKind: text("source_kind").notNull(),
+    sourceUrl: text("source_url"),
+    sourceLabel: text("source_label"),
+    sourceAuthor: text("source_author"),
+    sourceWorkspace: text("source_workspace"),
+    videoTitle: text("video_title"),
+    channelName: text("channel_name"),
+  },
+  (t) => [
+    index("video_memos_user_video_idx").on(t.userId, t.videoId),
+    uniqueIndex("video_memos_user_source_video_uidx")
+      .on(t.userId, t.sourceUrl, t.videoId)
+      .where(sql`source_url IS NOT NULL`),
+  ],
+);
+
+/**
+ * Kids mode, per account: the parent PIN (bcrypt; null until set), YouTube
+ * Kids' age level, whether search is on, and channels the parent blocked
+ * (JSON array of channel ids).
+ */
+export const kidsSettings = sqliteTable("kids_settings", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  pinHash: text("pin_hash"),
+  age: text("age").notNull().default("younger"),
+  searchEnabled: integer("search_enabled").notNull().default(1),
+  blockedChannels: text("blocked_channels").notNull().default("[]"),
+  /** YouTube Kids' language (`hl`, "nl") and country (`gl`, "NL"); null: automatic. */
+  language: text("language"),
+  country: text("country"),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+/**
+ * Videos YouTube Kids has listed (home, search, channel pages, suggestions):
+ * in Kids mode only these play, so a video id typed into the address bar
+ * doesn't open the rest of YouTube.
+ */
+export const kidsVideos = sqliteTable("kids_videos", {
+  videoId: text("video_id").primaryKey(),
+  channelId: text("channel_id"),
+  seenAt: integer("seen_at").notNull(),
+});
+
+/**
+ * The Music app's library, per account: liked songs (`kind` "song") and saved
+ * albums, playlists and artists, each kept as the item YouTube Music listed
+ * (`item_json`: WebMusicItem), so the library shows without asking YouTube.
+ */
+export const musicSaved = sqliteTable(
+  "music_saved",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    itemId: text("item_id").notNull(),
+    itemJson: text("item_json").notNull(),
+    savedAt: integer("saved_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.kind, t.itemId] }),
+    index("music_saved_user_kind_idx").on(t.userId, t.kind, t.savedAt),
+  ],
+);
+
+/** Songs played in the Music app, newest last: its Recently played and History. */
+export const musicPlays = sqliteTable(
+  "music_plays",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    videoId: text("video_id").notNull(),
+    itemJson: text("item_json").notNull(),
+    playedAt: integer("played_at").notNull(),
+  },
+  (t) => [index("music_plays_user_idx").on(t.userId, t.playedAt)],
 );

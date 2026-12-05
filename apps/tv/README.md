@@ -36,32 +36,71 @@ language, speed, recent searches, profiles) stay on the TV.
 
 ## Server
 
-On first run the TV asks for the OwnTube server (the address you open in a
-browser). It checks that an OwnTube answers there, then goes to sign-in.
-Settings → Server → Change server signs out and asks again. The build's
-`EXPO_PUBLIC_OWNTUBE_URL` (default `http://10.0.2.2:3000`, the host as seen from
-the emulator) is only the pre-filled suggestion. Installs that were already
-signed in before this setting existed keep using the URL they were built with.
+No server is built into the apps. On first launch every TV app (OwnTube, Kids,
+Music) asks for the OwnTube server (the address you open in a browser), checks
+that an OwnTube answers there, then goes to sign-in. Installs signed in before
+this setting existed are asked once and keep their sign-in. To change it later:
+OwnTube's Settings → Server; Kids' parents' menu (behind the PIN); Music's
+"Change server" in its rail; or "Change" on any sign-in screen. On the Android
+emulator, the host machine is `http://10.0.2.2:<port>`.
 
 ## Build
 
 ```bash
-EXPO_PUBLIC_OWNTUBE_URL=https://owntube.example.org CI=1 pnpm run prebuild   # EXPO_TV=1 expo prebuild
+pnpm install --frozen-lockfile   # in apps/tv: its own pnpm root; corepack picks pnpm 12 from package.json
+CI=1 pnpm run prebuild   # EXPO_TV=1 expo prebuild
 cd android
-EXPO_PUBLIC_OWNTUBE_URL=https://owntube.example.org NODE_ENV=production \
-  ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon
+NODE_ENV=production ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon
 # → android/app/build/outputs/apk/release/app-release.apk (debug-signed for now)
 ```
 
+- `apps/tv` is not part of the root workspace, so a root `pnpm install` does not install it. Its
+  lockfile is written by pnpm 12, which `packageManager` pins; corepack or pnpm itself fetches
+  that version (pnpm 9 and 10 stop with "packages field missing" or
+  `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`). The lockfile's second document records the pinned
+  pnpm's own packages: after changing the pin, run `pnpm install` once without
+  `--frozen-lockfile` and commit the lockfile. It
+  installs a flat, npm-style `node_modules` (`nodeLinker: hoisted` in `pnpm-workspace.yaml`),
+  which React Native and Metro expect.
 - `EXPO_TV=1` (set by the `prebuild`/`android` scripts) makes `@react-native-tvos/config-tv`
   generate a TV build.
-- Gradle does not track `EXPO_PUBLIC_*`: after changing only the URL, delete
-  `app/build/generated/{assets,res}/createBundleReleaseJsAndAssets` or the old URL stays in the
-  bundle.
 - RN 0.88 needs NDK 27.1 (`ndk;27.1.12297006`), SDK 37 (`platforms;android-37`) and
   `build-tools;37.0.0`; Gradle installs any that are missing on the first build.
 - For development against Metro instead: `pnpm run android`.
 - `EXPO_PUBLIC_BUILD_ID=<git sha>` shows the build in Settings → About.
+
+## OwnTube Kids
+
+The same code builds a second app, **OwnTube Kids** (`org.owntube.kids.tv`), when
+`APP_VARIANT=kids` is set at prebuild *and* build time (app.config.js; the variant is read
+when the JS bundle is made):
+
+```bash
+APP_VARIANT=kids CI=1 pnpm run prebuild:kids
+cd android
+APP_VARIANT=kids NODE_ENV=production ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon
+# tvOS: pnpm prebuild:tvos:kids, then build ios/OwnTubeKids.xcworkspace
+```
+
+It installs beside OwnTube, with its own name and artwork (`assets/kids`, made by
+`assets/kids/make-art.py`) and none of OwnTube's YouTube-link handling, voice search or Top
+Shelf. It pairs as a Kids device: the server marks its token Kids-only and answers nothing
+but YouTube Kids (`kids.*`), at the age level and with the blocked channels set in the web's
+Kids parent settings (`/kids/parent`), and plays only videos YouTube Kids listed. Its screens
+are in `src/kids` (home with categories, channels, search, a simple player); the parents' lock
+asks for the PIN set on the web, then offers sign-out and changing the server. A parent
+blocks a channel from the player: Down, then "Parents: block this channel".
+
+Prebuild writes `android/` and `ios/` for one variant at a time: run the other's prebuild
+before building it.
+
+## OwnTube Music
+
+`APP_VARIANT=music` builds **OwnTube Music** (`org.owntube.music.tv`) the same way
+(`pnpm prebuild:music`, `pnpm prebuild:tvos:music`; set the variable for the build too). It
+signs in like OwnTube (profiles included) and shows `src/music/MusicTvApp.tsx`: the Music
+screens, a Library, and one audio player for the whole app (`src/music/music-player.tsx`),
+playing the gateway's audio-only stream. Artwork: `assets/music/make-art.py`.
 
 ## Releases
 
@@ -98,6 +137,32 @@ The Android toolchain does not need to be installed on the host: the
 bind-mounted, if it is not writable by the container user) and the SDK, Gradle cache and pnpm
 store on volumes.
 
+### Building on Windows
+
+The release build works on Windows (Git Bash) with a short checkout path, because CMake and
+ninja hit the 260-character path limit:
+
+- **Use a short checkout path**, e.g. a worktree at `C:\ot`
+  (`git worktree add C:\ot main`). The native builds put the absolute source path into their
+  object directories (`.cxx/.../CMakeFiles/react_codegen_rnsvg.dir/C_/Users/...`), so a repo
+  under `C:\Users\<name>\...` fails in `:app:buildCMakeRelWithDebInfo` or in
+  `expo-modules-core:configureCMakeRelWithDebInfo` (`prefab_command.bat`). `subst` does not
+  help: Node resolves the drive back to its real path and Gradle fails with "different roots".
+- The flat `node_modules` (see [Build](#build)) already keeps the paths inside it short; pnpm's
+  default `node_modules/.pnpm/<pkg>@<version>_<hash>/` layout would add ~60 characters to every
+  native path.
+
+With `core.autocrlf=true`, check out `patches/*.patch` with LF (the repo's `.gitattributes`
+does this); a CRLF patch no longer matches its hash in the lockfile.
+
+```bash
+cd /c/ot/apps/tv
+pnpm install --frozen-lockfile
+CI=1 EXPO_TV=1 npx expo prebuild --platform android --clean
+cd android
+NODE_ENV=production ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon
+```
+
 ## Test on the emulator
 
 ```bash
@@ -107,7 +172,7 @@ emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshade
 adb wait-for-device && adb shell getprop sys.boot_completed      # wait for "1"
 
 adb install -r android/app/build/outputs/apk/release/app-release.apk
-adb shell monkey -p com.mdbraber.owntube.tv -c android.intent.category.LEANBACK_LAUNCHER 1
+adb shell monkey -p org.owntube.tv -c android.intent.category.LEANBACK_LAUNCHER 1
 adb shell input keyevent DPAD_DOWN        # UP / LEFT / RIGHT / CENTER / BACK
 adb exec-out screencap -p > shot.png
 adb logcat -d -s ReactNativeJS:V ExoPlayerImpl:V AndroidRuntime:E
