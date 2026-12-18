@@ -2,7 +2,7 @@ import { HydrationBoundary } from "@tanstack/react-query";
 import { createServerSideHelpers } from "@trpc/react-query/server";
 import type { Metadata } from "next";
 import { unstable_noStore as noStore } from "next/cache";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import superjson from "superjson";
@@ -35,6 +35,7 @@ import {
   formatSubscribersLabel,
   formatViews,
 } from "@/lib/video-display";
+import { CINEMA_COOKIE, parseCinemaCookie } from "@/lib/watch-layout";
 import {
   playerPayloadFromDetail,
   previewStreamFromDetail,
@@ -312,7 +313,10 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
   return (
     <HydrationBoundary state={commentsHelpers.dehydrate()}>
       <WatchCinemaProvider
-        initialCinemaMode={Boolean(userSettings?.defaultCinemaMode)}
+        initialCinemaMode={
+          parseCinemaCookie((await cookies()).get(CINEMA_COOKIE)?.value) ??
+          Boolean(userSettings?.defaultCinemaMode)
+        }
       >
         {startAtSeconds === undefined ? (
           <WatchHashStartTime videoId={videoId} />
@@ -472,6 +476,19 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
                   <p className="text-sm text-amber-600">{detail.warning}</p>
                 ) : null}
               </div>
+              {/* Below lg the sidebar falls under the comments: the queue
+                  sits here instead, as one line that opens the list. */}
+              {isAuthed && detail && nativePanel !== "side" ? (
+                <WatchQueuePanel
+                  variant="bar"
+                  className="lg:hidden"
+                  current={{
+                    videoId: detail.videoId,
+                    title: detail.title,
+                    channelName: detail.channelName,
+                  }}
+                />
+              ) : null}
               {isAuthed && detail ? (
                 <WatchMemos
                   videoId={detail.videoId}
@@ -512,8 +529,11 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
               chaptersNode
             ) : (
               <>
+                {chaptersNode}
                 {isAuthed && detail ? (
                   <WatchQueuePanel
+                    variant="box"
+                    className="hidden lg:block"
                     current={{
                       videoId: detail.videoId,
                       title: detail.title,
@@ -521,7 +541,6 @@ export default async function WatchPage({ searchParams }: WatchPageProps) {
                     }}
                   />
                 ) : null}
-                {chaptersNode}
                 <h2 className="text-lg font-bold tracking-tight">
                   {sidebarFromFeedFallback
                     ? "From your feed"

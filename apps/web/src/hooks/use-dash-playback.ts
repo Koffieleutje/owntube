@@ -12,6 +12,7 @@ import {
   registerStatsSource,
 } from "@/components/player/player-stats";
 import { languageFirstAudioMenuLabel } from "@/lib/audio-track-label";
+import { retryAutoplayMuted } from "@/lib/autoplay-muted";
 import { isIosLikeBrowser } from "@/lib/ios-playback";
 import { qualityLabel, qualityLabelHeight, tallest } from "@/lib/quality-label";
 
@@ -265,6 +266,11 @@ export function useDashPlayback(
           },
         },
       });
+      // dash.js plays itself when initialized with autoplay; when the
+      // browser's autoplay policy refuses that, start muted instead.
+      player.on("playbackNotAllowed", () => {
+        void retryAutoplayMuted(video);
+      });
       player.on("error", (e: DashErrorEvent) => {
         // A caption track can fail (YouTube's timedtext refuses now and
         // then), and the web player doesn't even render dash.js's own text
@@ -320,11 +326,24 @@ export function useDashPlayback(
       // its own (it used to); a display that wants higher than the default
       // needs either a manual pick or the fullscreen-auto-best setting, both
       // of which bypass this function entirely (see qualityStateRef).
+      //
+      // The portal only ratchets UP for this source: the largest windowed
+      // size the player has had sticks. Shrinking to the mini player (or a smaller
+      // window) keeps the rung it had, so expanding back doesn't sit on a
+      // soft low rung for seconds while ABR climbs again.
+      let portalHighWater = 0;
       const portalCapKbps = (): number => {
         try {
           const rect = video.getBoundingClientRect();
           const cssPortalH = Math.max(rect.height, (rect.width * 9) / 16);
-          const wanted = cssPortalH * (window.devicePixelRatio || 1);
+          const current = cssPortalH * (window.devicePixelRatio || 1);
+          // Fullscreen doesn't raise the high water: after leaving it, a
+          // small windowed player would keep pulling fullscreen-height rungs.
+          // (Fullscreen itself still gets its size from `current`.)
+          if (!document.fullscreenElement) {
+            portalHighWater = Math.max(portalHighWater, current);
+          }
+          const wanted = Math.max(portalHighWater, current);
           const heightCeiling =
             defaultCapRef.current ?? Number.POSITIVE_INFINITY;
           const portalH = Math.min(wanted, heightCeiling);

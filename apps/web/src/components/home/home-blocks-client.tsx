@@ -1,7 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   SubscriptionTagFilter,
   type TagState,
@@ -45,10 +53,13 @@ import {
   homeBlockTitle,
   isScrollRow,
   isYtPlaylistBlock,
+  loadsOnScroll,
   newHomeBlockId,
   newYtPlaylistBlock,
   parseYtPlaylistId,
+  playlistBlockPageSize,
   SECTION_OPTIONS,
+  scrollsInside,
   TAG_OPTION_PREFIX,
   tagViewHref,
 } from "@/lib/home-blocks";
@@ -201,6 +212,76 @@ function SeeAllTile({ href }: { href: string }) {
  */
 const MAX_FILL_PAGES = 6;
 
+/**
+ * A block that scrolls inside: as tall as its first `inView` items (the
+ * block's rows), the rest a scroll away, with a fade at the bottom while
+ * there's more. Nearing the end loads the next page.
+ */
+function BlockScrollArea({
+  inView,
+  hasMore,
+  isFetchingMore,
+  onLoadMore,
+  children,
+}: {
+  inView: number;
+  hasMore: boolean;
+  isFetchingMore: boolean;
+  onLoadMore?: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [maxHeight, setMaxHeight] = useState<number>();
+  const [atEnd, setAtEnd] = useState(false);
+  const check = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const left = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setAtEnd(left <= 4);
+    if (left < 320 && hasMore && !isFetchingMore) onLoadMore?.();
+  }, [hasMore, isFetchingMore, onLoadMore]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const list = el?.querySelector("ul");
+    if (!el || !list) return;
+    // The bottom of the lowest item in view (offsets are from `el`).
+    const measure = () => {
+      const items = Array.from(list.children).slice(0, inView);
+      let bottom = 0;
+      for (const item of items) {
+        if (item instanceof HTMLElement) {
+          bottom = Math.max(bottom, item.offsetTop + item.offsetHeight);
+        }
+      }
+      if (bottom > 0) setMaxHeight(bottom);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [inView]);
+  // Re-check after each render: new items or a new height change both.
+  useEffect(() => {
+    check();
+  });
+  const fade =
+    "linear-gradient(to bottom, black calc(100% - 3rem), transparent)";
+  return (
+    <div
+      ref={ref}
+      onScroll={check}
+      className="relative overflow-x-hidden overflow-y-auto"
+      style={{
+        maxHeight,
+        maskImage: atEnd ? undefined : fade,
+        WebkitMaskImage: atEnd ? undefined : fade,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function VideoBlockBody({
   videos,
   block,
@@ -242,13 +323,21 @@ function VideoBlockBody({
       ? "cards"
       : block.layout;
   const rowCount = block.rows;
-  // What the layout shows when full: whole grid rows, or the list's lines.
-  const needed =
+  // Scrolling inside: not on phones, where it would fight the page's scroll.
+  const scrolls = scrollsInside(block) && !singleColumn;
+  // What the layout shows without scrolling: whole grid rows, or the list's
+  // lines.
+  const inView =
     effectiveLayout === "cards"
       ? grid.columns * block.rows
       : effectiveLayout === "list"
         ? rowCount
         : 0;
+  // A block that scrolls fills one row (or two lines) past that, so there is
+  // something to scroll to; more loads as it's scrolled.
+  const needed = scrolls
+    ? inView + (effectiveLayout === "cards" ? grid.columns : 2)
+    : inView;
   const fillsRef = useRef(0);
   const onLoadMoreRef = useRef(onLoadMore);
   onLoadMoreRef.current = onLoadMore;
@@ -291,22 +380,37 @@ function VideoBlockBody({
       />
     );
   }
+  const scrollArea = (content: ReactNode) =>
+    scrolls ? (
+      <BlockScrollArea
+        inView={inView}
+        hasMore={hasMore}
+        isFetchingMore={isFetchingMore}
+        onLoadMore={onLoadMore}
+      >
+        {content}
+      </BlockScrollArea>
+    ) : (
+      content
+    );
   if (effectiveLayout === "cards") {
     return (
       <div ref={grid.ref}>
-        <VideoGrid
-          videos={videos.slice(0, grid.columns * block.rows).map(toUnified)}
-          size="large"
-          minColumnWidthPx={CARD_MIN_WIDTH_PX[block.size]}
-          enableSwipe
-          surface={surface}
-        />
+        {scrollArea(
+          <VideoGrid
+            videos={(scrolls ? videos : videos.slice(0, inView)).map(toUnified)}
+            size="large"
+            minColumnWidthPx={CARD_MIN_WIDTH_PX[block.size]}
+            enableSwipe
+            surface={surface}
+          />,
+        )}
       </div>
     );
   }
-  return (
+  return scrollArea(
     <ul ref={grid.ref} className="space-y-1">
-      {videos.slice(0, rowCount).map((v) => (
+      {(scrolls ? videos : videos.slice(0, rowCount)).map((v) => (
         <li key={v.videoId}>
           <VideoRow
             videoId={v.videoId}
@@ -324,7 +428,7 @@ function VideoBlockBody({
           />
         </li>
       ))}
-    </ul>
+    </ul>,
   );
 }
 
@@ -387,7 +491,7 @@ function SubscriptionsBlockBody({
       ? fetched.filter((v) => !sessionIgnored.has(v.videoId))
       : fetched,
   );
-  const scrollable = isScrollRow(block);
+  const scrollable = loadsOnScroll(block);
   return (
     <VideoBlockBody
       videos={scrollable ? videos : videos.slice(0, blockFetchCount(block))}
@@ -459,7 +563,7 @@ const TAG_SHELF_PAGE = 12;
 function RecommendedBlockBody({ block }: { block: HomeBlock }) {
   const settings = trpc.settings.get.useQuery();
   const region = settings.data?.trendingRegion ?? "US";
-  const scrollable = isScrollRow(block);
+  const scrollable = loadsOnScroll(block);
   const query = trpc.feed.home.useInfiniteQuery(
     {
       region,
@@ -502,7 +606,7 @@ function ExploreBlockBody({ block }: { block: HomeBlock }) {
   return (
     <VideoBlockBody
       videos={
-        isScrollRow(block) ? videos : videos.slice(0, blockFetchCount(block))
+        loadsOnScroll(block) ? videos : videos.slice(0, blockFetchCount(block))
       }
       block={block}
       surface="feed"
@@ -520,7 +624,7 @@ function HistoryBlockBody({ block }: { block: HomeBlock }) {
   // the History page's filter.
   // A Row widens its one page as it's scrolled (keeping what's shown while
   // the bigger page loads); past the cap, "See all" opens the History page.
-  const scrollable = isScrollRow(block);
+  const scrollable = loadsOnScroll(block);
   const [rowPageSize, setRowPageSize] = useState(HISTORY_ROW_STEP);
   const pageSize = scrollable
     ? rowPageSize
@@ -567,7 +671,7 @@ function HistoryBlockBody({ block }: { block: HomeBlock }) {
 function QueueBlockBody({ block }: { block: HomeBlock }) {
   const query = trpc.queue.listDetailed.useQuery();
   const videos: BlockVideo[] = (query.data ?? [])
-    .slice(0, isScrollRow(block) ? undefined : blockFetchCount(block))
+    .slice(0, loadsOnScroll(block) ? undefined : blockFetchCount(block))
     .map((item) => ({
       videoId: item.videoId,
       title: item.videoTitle,
@@ -591,7 +695,7 @@ function QueueBlockBody({ block }: { block: HomeBlock }) {
 function SavedBlockBody({ block }: { block: HomeBlock }) {
   const query = trpc.interactions.listSaved.useQuery();
   const videos: BlockVideo[] = (query.data ?? [])
-    .slice(0, isScrollRow(block) ? undefined : blockFetchCount(block))
+    .slice(0, loadsOnScroll(block) ? undefined : blockFetchCount(block))
     .map((item) => ({
       videoId: item.videoId,
       title: item.videoTitle,
@@ -614,11 +718,11 @@ function SavedBlockBody({ block }: { block: HomeBlock }) {
 
 function PlaylistBlockBody({ block }: { block: HomeBlock }) {
   const playlistId = block.playlistId ?? 0;
-  const scrollable = isScrollRow(block);
+  const scrollable = loadsOnScroll(block);
   const wanted = blockFetchCount(block);
   // A playlist can hold hundreds of videos: fetch (and look up) a page at a
-  // time — over-fetched, since Hide finished may drop some — not all of it.
-  const pageSize = Math.min(48, Math.max(8, wanted * 2));
+  // time, not all of it.
+  const pageSize = playlistBlockPageSize(block);
   const query = trpc.playlists.itemsDetailed.useInfiniteQuery(
     { playlistId, limit: pageSize },
     {
@@ -680,7 +784,7 @@ function useYtPlaylistPages(ytPlaylistId: string | undefined) {
 }
 
 function YtPlaylistBlockBody({ block }: { block: HomeBlock }) {
-  const scrollable = isScrollRow(block);
+  const scrollable = loadsOnScroll(block);
   const wanted = blockFetchCount(block);
   const query = useYtPlaylistPages(block.ytPlaylistId);
   const seen = new Set<string>();
@@ -894,17 +998,11 @@ function BlockHeading({ block }: { block: HomeBlock }) {
   return (
     <Link
       href={homeBlockHref(block)}
-      className="group/h inline-flex items-center gap-2 text-[hsl(var(--primary))]"
+      className="group/h inline-flex min-w-0 items-center text-[hsl(var(--primary))]"
     >
       <h2 className="m-0 text-2xl font-extrabold leading-tight tracking-tight transition group-hover/h:opacity-80">
         {label}
       </h2>
-      <span
-        aria-hidden
-        className="text-xl transition group-hover/h:translate-x-0.5"
-      >
-        ›
-      </span>
     </Link>
   );
 }
@@ -1025,6 +1123,20 @@ function BlockOptionsBody({
       {block.type === "tag" || block.type === "playlist" ? (
         <BlockTitleField block={block} onPatch={onPatch} />
       ) : null}
+      {/* Cards / list only: a Row scrolls sideways anyway. */}
+      {block.layout === "row" ? null : (
+        <label className="flex cursor-pointer select-none items-center gap-2.5 rounded-lg px-2.5 py-2 transition hover:bg-[hsl(var(--muted)_/_0.65)]">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-[hsl(var(--primary))]"
+            checked={block.scroll === true}
+            onChange={(e) =>
+              onPatch({ scroll: e.currentTarget.checked || undefined })
+            }
+          />
+          Scroll inside for more
+        </label>
+      )}
       {defs.map((def) => (
         <label
           key={def.key}
@@ -1095,7 +1207,7 @@ function BlockOptionsMenu({
     };
   }, [open]);
 
-  if (defs.length === 0 && !withTags) return null;
+  if (defs.length === 0 && !withTags && block.layout === "row") return null;
 
   return (
     <div ref={rootRef} className="relative">
@@ -1364,13 +1476,19 @@ function AddBlockMenu({ onAdd }: { onAdd: (block: HomeBlock) => void }) {
 
   return (
     <div ref={rootRef} className="relative">
-      <Button type="button" size="sm" onClick={() => setOpen((o) => !o)}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="rounded-full"
+        onClick={() => setOpen((o) => !o)}
+      >
         Add block
       </Button>
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 top-full z-40 mt-1 max-h-80 w-60 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] py-1 text-sm shadow-lg"
+          className="absolute bottom-full left-1/2 z-40 mb-2 max-h-80 w-60 -translate-x-1/2 overflow-y-auto rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] py-1 text-sm shadow-lg"
         >
           {ADDABLE_TYPES.map((type) => (
             <button
@@ -1529,34 +1647,28 @@ export function HomeBlocksClient({
       ) : (
         <PullToRefreshHint pull={pull} />
       )}
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="m-0 text-2xl font-extrabold tracking-tight">Home</h1>
-        <div className="flex items-center gap-2">
-          {editing ? (
-            <AddBlockMenu onAdd={(b) => persist([b, ...blocks])} />
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant={editing ? "default" : "outline"}
-            onClick={() => setEditing((e) => !e)}
-          >
-            {editing ? "Done" : "Edit"}
-          </Button>
-        </div>
-      </div>
+      <h1 className="sr-only">Home</h1>
 
       {blocks.length === 0 ? (
         <p className="rounded-[var(--radius-card)] border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--muted)_/_0.35)] py-14 text-center text-sm text-[hsl(var(--muted-foreground))]">
-          Your home is empty — hit <strong>Edit</strong> and add a block.
+          Your home is empty — hit <strong>Edit home</strong> below and add a
+          block.
         </p>
       ) : null}
 
-      <ul className="min-w-0 max-w-full select-none space-y-12">
+      <ul className="min-w-0 max-w-full select-none space-y-5">
         {blocks.map((block, i) => {
           const label = homeBlockTitle(block);
           return (
-            <li key={block.id} className="min-w-0 max-w-full space-y-3">
+            <li
+              key={block.id}
+              // A panel per block, so where one ends and the next starts is
+              // plain; a folded block is a slim bar.
+              className={cn(
+                "min-w-0 max-w-full space-y-3 rounded-[18px] border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 pt-3 pb-4 shadow-sm shadow-black/[0.03] sm:px-5 sm:pt-4 sm:pb-5",
+                block.collapsed && "pb-3 sm:pb-4",
+              )}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 {editing ? (
                   <div className="flex items-center">
@@ -1582,8 +1694,37 @@ export function HomeBlocksClient({
                     </button>
                   </div>
                 ) : null}
+                {/* Fold: not while editing (the move arrows sit there). */}
+                {editing ? null : (
+                  <button
+                    type="button"
+                    className="-ml-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[hsl(var(--muted-foreground))] transition hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))]"
+                    aria-expanded={!block.collapsed}
+                    aria-label={`${block.collapsed ? "Expand" : "Collapse"} ${label}`}
+                    title={block.collapsed ? "Expand" : "Collapse"}
+                    onClick={() =>
+                      patchBlock(block.id, {
+                        collapsed: block.collapsed ? undefined : true,
+                      })
+                    }
+                  >
+                    <ChevronDownIcon
+                      className={cn(
+                        "h-5 w-5 transition-transform",
+                        block.collapsed && "-rotate-90",
+                      )}
+                    />
+                  </button>
+                )}
                 <BlockHeading block={block} />
                 <span className="ml-auto" />
+                {/* The block's options stay at hand outside edit mode too. */}
+                {editing ? null : (
+                  <BlockOptionsMenu
+                    block={block}
+                    onPatch={(patch) => patchBlock(block.id, patch)}
+                  />
+                )}
                 {editing ? (
                   <>
                     <div className="hidden items-center gap-2 sm:flex">
@@ -1670,15 +1811,47 @@ export function HomeBlocksClient({
                   </>
                 ) : null}
               </div>
-              {block.type === "subscriptions" ||
-              (block.type === "tag" && block.title?.trim()) ? (
-                <SubscriptionTagsSummary block={block} />
-              ) : null}
-              <BlockBody block={block} />
+              {block.collapsed ? null : (
+                <>
+                  {block.type === "subscriptions" ||
+                  (block.type === "tag" && block.title?.trim()) ? (
+                    <SubscriptionTagsSummary block={block} />
+                  ) : null}
+                  <BlockBody block={block} />
+                </>
+              )}
             </li>
           );
         })}
       </ul>
+
+      {/* Edit at the end, centered; while editing, Add block and Done
+          float at the bottom of the screen so leaving is never a scroll
+          away. New blocks go at the end, by the button. */}
+      <div
+        className={cn("flex justify-center", editing && "sticky bottom-4 z-30")}
+      >
+        <div
+          className={cn(
+            "flex items-center gap-2",
+            editing &&
+              "rounded-full border border-[hsl(var(--border))] bg-[hsl(var(--card)_/_0.9)] p-1.5 shadow-lg backdrop-blur-md",
+          )}
+        >
+          {editing ? (
+            <AddBlockMenu onAdd={(b) => persist([...blocks, b])} />
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant={editing ? "default" : "outline"}
+            className="rounded-full"
+            onClick={() => setEditing((e) => !e)}
+          >
+            {editing ? "Done" : "Edit home"}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

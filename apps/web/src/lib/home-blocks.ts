@@ -110,6 +110,13 @@ export type HomeBlock = {
    * Independent from the section page's own value for the same option.
    */
   options?: Record<string, boolean>;
+  /** Folded on the home page: heading only, its videos not loaded. */
+  collapsed?: boolean;
+  /**
+   * Cards / list: the block keeps the height of its `rows` and scrolls
+   * inside for more, loading on as it goes (a Row scrolls sideways anyway).
+   */
+  scroll?: boolean;
 };
 
 export type SectionOptionDef = {
@@ -288,12 +295,25 @@ export function isScrollRow(block: HomeBlock): boolean {
   return block.layout === "row";
 }
 
+/** Cards or a list that scroll inside the block for more. */
+export function scrollsInside(block: HomeBlock): boolean {
+  return block.scroll === true && block.layout !== "row";
+}
+
+/**
+ * Takes all its source gives and loads on as it's scrolled: a Row, or a
+ * block that scrolls inside.
+ */
+export function loadsOnScroll(block: HomeBlock): boolean {
+  return isScrollRow(block) || scrollsInside(block);
+}
+
 /**
  * Items a block fetches first: full rows on wide screens, N list lines, or a
  * first screenful-and-more for a row (which then loads on as it's scrolled).
  */
 export function blockFetchCount(block: HomeBlock): number {
-  if (isScrollRow(block)) return 48;
+  if (loadsOnScroll(block)) return 48;
   return block.layout === "cards" ? block.rows * 8 : block.rows;
 }
 
@@ -339,6 +359,15 @@ export function homeBlockHref(block: HomeBlock): string {
         ? `/playlists/${block.playlistId}`
         : "/playlists";
   }
+}
+
+/**
+ * Page size of a local playlist block's item query (the block and the home
+ * page's server prefetch must agree, or the prefetch misses). Over-fetched,
+ * since Hide finished may drop some.
+ */
+export function playlistBlockPageSize(block: HomeBlock): number {
+  return Math.min(48, Math.max(8, blockFetchCount(block) * 2));
 }
 
 /** True for a "playlist" block showing a YouTube playlist (not a local one). */
